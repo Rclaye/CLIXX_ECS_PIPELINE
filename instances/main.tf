@@ -23,8 +23,6 @@ locals {
   timestamp = formatdate("YYYYMMDDhhmmss", timestamp())
 }
 
-# REMOVED: The data source for the AMI is no longer needed as the ID is passed in directly.
-
 # Security Groups for VPCs, EC2, EFS, RDS, and Load Balancer
 # ALB Security Group - allows inbound HTTP/HTTPS from anywhere
 resource "aws_security_group" "alb_sg" {
@@ -250,7 +248,6 @@ resource "aws_security_group" "oracle_sg" {
 resource "aws_db_subnet_group" "clixx_db_subnet_group" {
   name        = "clixx-db-subnet-group"
   description = "Subnet group for Clixx RDS instance"
-  # Use all available DB subnets
   subnet_ids  = aws_subnet.private_db[*].id
 
   tags = merge(
@@ -268,7 +265,6 @@ resource "aws_db_subnet_group" "clixx_db_subnet_group" {
 resource "aws_db_subnet_group" "java_db_subnet_group" {
   name        = "java-db-subnet-group"
   description = "Subnet group for Java DB instance"
-  # Use all available Java DB subnets
   subnet_ids  = aws_subnet.private_java_db[*].id
 
   tags = merge(
@@ -285,7 +281,7 @@ resource "aws_db_subnet_group" "java_db_subnet_group" {
 # Create a MySQL parameter group to match the RDS snapshot engine version
 resource "aws_db_parameter_group" "mysql80" {
   name        = "clixx-mysql80"
-  family      = "mysql8.0"  # Ensure this matches your snapshot's MySQL version
+  family      = "mysql8.0"
   description = "Custom parameter group for MySQL 8.0"
   
   tags = merge(
@@ -310,33 +306,26 @@ resource "aws_db_snapshot_copy" "clixx_snapshot_copy" {
     local.custom_tags
   )
 
-  # No direct dependencies needed here, but good practice to ensure parameter group exists
   depends_on = [aws_db_parameter_group.mysql80]
 }
 
 # RDS Instance - restored from copied snapshot
 resource "aws_db_instance" "clixx_db" {
-  identifier             = "clixx-db-instance"
-  instance_class         = var.db_instance_class
-  snapshot_identifier    = aws_db_snapshot_copy.clixx_snapshot_copy.id
-  vpc_security_group_ids = [aws_security_group.rds_sg.id]
-  db_subnet_group_name   = aws_db_subnet_group.clixx_db_subnet_group.name
-  multi_az               = true  
-  publicly_accessible    = false
-  skip_final_snapshot    = true  
-  storage_encrypted      = true
-  apply_immediately      = true  
-
-  # Disable automatic minor version upgrades to prevent "Upgrading" status
+  identifier                 = "clixx-db-instance"
+  instance_class             = var.db_instance_class
+  snapshot_identifier        = aws_db_snapshot_copy.clixx_snapshot_copy.id
+  vpc_security_group_ids     = [aws_security_group.rds_sg.id]
+  db_subnet_group_name       = aws_db_subnet_group.clixx_db_subnet_group.name
+  multi_az                   = true
+  publicly_accessible        = false
+  skip_final_snapshot        = true
+  storage_encrypted          = true
+  apply_immediately          = true
   auto_minor_version_upgrade = false
-  
-  # Disable automatic backups
-  backup_retention_period = 0
-  backup_window           = null
-  maintenance_window      = "Mon:00:00-Mon:03:00"
-  
-  # Use our MySQL 8.0 parameter group instead of MySQL 5.7
-  parameter_group_name = aws_db_parameter_group.mysql80.name
+  backup_retention_period    = 0
+  backup_window              = null
+  maintenance_window         = "Mon:00:00-Mon:03:00"
+  parameter_group_name       = aws_db_parameter_group.mysql80.name
   
   tags = merge(
     var.common_tags,
@@ -349,15 +338,11 @@ resource "aws_db_instance" "clixx_db" {
   lifecycle {
     ignore_changes = [
       snapshot_identifier,
-      engine_version,   # Ignore engine version changes during auto minor upgrades
+      engine_version,
       backup_retention_period,
       backup_window,
       maintenance_window
     ]
-    
-    # Set prevent_destroy based on environment
-    # Comment this out when you need to destroy resources for testing
-    # prevent_destroy = true
   }
 
   depends_on = [
@@ -374,7 +359,7 @@ data "aws_route53_zone" "clixx_zone" {
 
 # CREATE A RECORD IN THE ZONE FOR THE ALB (ROOT DOMAIN) - A RECORD ALIAS METHOD
 resource "aws_route53_record" "clixx_existing_record" {
-  count   = var.create_existing_record ? 1 : 0 // Create only if the variable is true
+  count   = var.create_existing_record ? 1 : 0
   zone_id = data.aws_route53_zone.clixx_zone.id
   name    = var.domain_name
   type    = "A"
@@ -529,7 +514,6 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
           "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/clixx/*"
         ]
       },
-      # Add EFS permissions for the task role
       {
         Effect = "Allow",
         Action = [
@@ -539,18 +523,16 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
         ],
         Resource = aws_efs_file_system.clixx_efs.arn
       },
-      # Enhanced ECS permissions for EC2 instances
       {
         Effect = "Allow"
         Action = [
           "ecs:RegisterContainerInstance",
-          "ecs:DeregisterContainerInstance", 
+          "ecs:DeregisterContainerInstance",
           "ecs:DiscoverPollEndpoint",
           "ecs:Poll",
           "ecs:StartTelemetrySession",
           "ecs:UpdateContainerInstancesState",
           "ecs:Submit*",
-          # Add these for better ECS agent functionality
           "ecs:CreateCluster",
           "ecs:DescribeClusters",
           "ecs:DescribeContainerInstances",
@@ -561,7 +543,6 @@ resource "aws_iam_role_policy" "ecs_task_policy" {
           "arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:container-instance/*"
         ]
       },
-      # CloudWatch Logs permissions (already good)
       {
         Effect = "Allow",
         Action = [
@@ -599,7 +580,7 @@ resource "aws_iam_role_policy" "ecs_task_execution_logs_policy" {
 
 # IAM Policy for EC2 instance to access Secrets Manager and other AWS resources
 resource "aws_iam_policy" "clixx_deploy_policy" {
-  name        = "terraformclixx_Policy"  
+  name        = "terraformclixx_Policy"
   description = "Policy for Clixx application deployment"
   policy = jsonencode({
     Version = "2012-10-17"
@@ -653,12 +634,11 @@ resource "aws_iam_policy" "clixx_deploy_policy" {
         ]
         Resource = "*"
       },
-      # Enhanced ECS permissions for EC2 instances - UPDATED PERMISSIONS
       {
         Effect = "Allow"
         Action = [
           "ecs:RegisterContainerInstance",
-          "ecs:DeregisterContainerInstance", 
+          "ecs:DeregisterContainerInstance",
           "ecs:DiscoverPollEndpoint",
           "ecs:Poll",
           "ecs:StartTelemetrySession",
@@ -674,13 +654,13 @@ resource "aws_iam_policy" "clixx_deploy_policy" {
           "ecs:ListTasks",
           "ecs:DescribeTasks"
         ]
-        Resource = "*"  # Expand to all resources for simplicity during debugging
+        Resource = "*"
       },
       {
         Effect = "Allow"
         Action = [
           "logs:CreateLogGroup",
-          "logs:CreateLogStream", 
+          "logs:CreateLogStream",
           "logs:PutLogEvents",
           "logs:DescribeLogStreams"
         ]
@@ -691,12 +671,11 @@ resource "aws_iam_policy" "clixx_deploy_policy" {
         Action = [
           "ecr:GetAuthorizationToken",
           "ecr:BatchCheckLayerAvailability",
-          "ecr:GetDownloadUrlForLayer", 
+          "ecr:GetDownloadUrlForLayer",
           "ecr:BatchGetImage"
         ]
         Resource = "*"
       },
-      # Add Docker-related and EC2 instance identity permissions
       {
         Effect = "Allow"
         Action = [
@@ -711,7 +690,6 @@ resource "aws_iam_policy" "clixx_deploy_policy" {
         ]
         Resource = "*"
       },
-      # Add STS permissions for assuming roles
       {
         Effect = "Allow"
         Action = [
@@ -726,7 +704,7 @@ resource "aws_iam_policy" "clixx_deploy_policy" {
 
 # IAM Role for EC2 instances
 resource "aws_iam_role" "clixx_deploy_role" {
-  name = "terraform-DeployRole-clixx"  # Changed name to avoid conflict
+  name = "terraform-DeployRole-clixx"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -762,33 +740,31 @@ resource "aws_iam_role_policy_attachment" "clixx_ecs_instance_role_policy_attach
 
 # Create instance profile
 resource "aws_iam_instance_profile" "clixx_instance_profile" {
-  name = "terr-DeployProfile-rc"  
+  name = "terr-DeployProfile-rc"
   role = aws_iam_role.clixx_deploy_role.name
 }
 
 # Load Balancer Configuration
 # Create target group for the load balancer
 resource "aws_lb_target_group" "clixx_tg" {
-  name     = "clixx-target-group"
-  port     = 80                  
-  protocol = "HTTP"              
-  vpc_id   = aws_vpc.main.id
-  target_type = "instance"  # Changed from "ip" to "instance" to work with Auto Scaling Groups
+  name        = "clixx-target-group"
+  port        = 80
+  protocol    = "HTTP"
+  vpc_id      = aws_vpc.main.id
+  target_type = "instance"
 
-  # Improved health check settings for WordPress - changed path
   health_check {
     enabled             = true
     interval            = 30
-    path                = "/"  # Changed from "/health.php" to root path
+    path                = "/"
     port                = "traffic-port"
     healthy_threshold   = 2
     unhealthy_threshold = 10
     timeout             = 10
-    matcher             = "200-499"  # Accept more status codes
+    matcher             = "200-499"
   }
 
-  # Increased deregistration delay to give connections time to drain
-  deregistration_delay = 300 # 5 minutes to ensure proper connection draining
+  deregistration_delay = 300
 
   tags = merge(
     var.common_tags,
@@ -803,11 +779,11 @@ resource "aws_lb_target_group" "clixx_tg" {
 
 # Create the Application Load Balancer 
 resource "aws_lb" "clixx_alb" {
-  name               = "clixx-alb"
-  internal           = false
-  load_balancer_type = "application"
-  security_groups    = [aws_security_group.alb_sg.id]
-  subnets            = aws_subnet.public[*].id
+  name                       = "clixx-alb"
+  internal                   = false
+  load_balancer_type         = "application"
+  security_groups            = [aws_security_group.alb_sg.id]
+  subnets                    = aws_subnet.public[*].id
   enable_deletion_protection = false
 
   tags = merge(
@@ -831,7 +807,7 @@ resource "aws_lb_listener" "clixx_http" {
   load_balancer_arn = aws_lb.clixx_alb.arn
   port              = 80
   protocol          = "HTTP"
-  
+
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.clixx_tg.arn
@@ -845,9 +821,9 @@ resource "aws_lb_listener" "clixx_https" {
   load_balancer_arn = aws_lb.clixx_alb.arn
   port              = 443
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"  
-  certificate_arn   = local.certificate_arn  # Use the local variable from acm_verification.tf
-  
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = local.certificate_arn
+
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.clixx_tg.arn
@@ -858,30 +834,24 @@ resource "aws_lb_listener" "clixx_https" {
 
 # EC2 Launch Template Configuration
 resource "aws_launch_template" "clixx_app" {
-  name        = "clixx-launch-template"
-  description = "Launch template for Clixx retail application"
-  
-  # CORRECTED: Use the variable passed from the Jenkins pipeline
+  name          = "clixx-launch-template"
+  description   = "Launch template for Clixx retail application"
   image_id      = var.app_ami_id
-  
   instance_type = var.ec2_instance_type
-  key_name      = var.private_key_name  # Using private_key_name from vars.tf
+  key_name      = var.private_key_name
 
-  # Enable detailed monitoring for faster metric collection
   monitoring {
     enabled = true
   }
 
-  # Use an IAM instance profile
   iam_instance_profile {
     name = aws_iam_instance_profile.clixx_instance_profile.name
   }
-  
-  # Root volume configuration
+
   block_device_mappings {
     device_name = "/dev/xvda"
     ebs {
-      volume_size           = 30 # Increased from 8 to 30GB to match snapshot requirements
+      volume_size           = 30
       volume_type           = "gp3"
       iops                  = 3000
       throughput            = 125
@@ -889,7 +859,6 @@ resource "aws_launch_template" "clixx_app" {
       encrypted             = false
     }
   }
-  # Additional EBS volume - /dev/sdb
   block_device_mappings {
     device_name = "/dev/sdb"
     ebs {
@@ -897,11 +866,10 @@ resource "aws_launch_template" "clixx_app" {
       volume_type           = "gp3"
       iops                  = 3000
       throughput            = 125
-      delete_on_termination = true  # Changed to true for testing
+      delete_on_termination = true
       encrypted             = false
     }
   }
-  # Additional EBS volume - /dev/sdc
   block_device_mappings {
     device_name = "/dev/sdc"
     ebs {
@@ -909,11 +877,10 @@ resource "aws_launch_template" "clixx_app" {
       volume_type           = "gp3"
       iops                  = 3000
       throughput            = 125
-      delete_on_termination = true  # Changed to true for testing
+      delete_on_termination = true
       encrypted             = false
     }
   }
-  # Additional EBS volume - /dev/sdd
   block_device_mappings {
     device_name = "/dev/sdd"
     ebs {
@@ -921,11 +888,10 @@ resource "aws_launch_template" "clixx_app" {
       volume_type           = "gp3"
       iops                  = 3000
       throughput            = 125
-      delete_on_termination = true  # Changed to true for testing
+      delete_on_termination = true
       encrypted             = false
     }
   }
-  # Additional EBS volume - /dev/sde
   block_device_mappings {
     device_name = "/dev/sde"
     ebs {
@@ -933,11 +899,10 @@ resource "aws_launch_template" "clixx_app" {
       volume_type           = "gp3"
       iops                  = 3000
       throughput            = 125
-      delete_on_termination = true  # Changed to true for testing
+      delete_on_termination = true
       encrypted             = false
     }
   }
-  # Additional EBS volume - /dev/sdf
   block_device_mappings {
     device_name = "/dev/sdf"
     ebs {
@@ -945,14 +910,17 @@ resource "aws_launch_template" "clixx_app" {
       volume_type           = "gp3"
       iops                  = 3000
       throughput            = 125
-      delete_on_termination = true  # Changed to true for testing
+      delete_on_termination = true
       encrypted             = false
     }
   }
-  # User data template - ensure it's correctly implementing the health check endpoint
+
+  # CORRECTED: This block now directly passes the cluster name to the user data script,
+  # and removes the now-redundant SSM parameter for the cluster name.
   user_data = base64encode(templatefile("${path.module}/user_data_fixed.sh.tpl", {
+    ECS_CLUSTER_NAME                   = var.ecs_cluster_name
     AWS_REGION                         = var.aws_region
-    MOUNT_POINT                        = "/var/www/html"  
+    MOUNT_POINT                        = "/var/www/html"
     SSM_PARAM_DB_NAME                  = "/clixx/db_name"
     SSM_PARAM_DB_USER                  = "/clixx/db_user"
     SSM_PARAM_DB_PASSWORD              = "/clixx/db_password"
@@ -965,11 +933,10 @@ resource "aws_launch_template" "clixx_app" {
     SSM_PARAM_WP_ADMIN_USER            = "/clixx/wp_admin_user"
     SSM_PARAM_WP_ADMIN_PASSWORD        = "/clixx/wp_admin_password"
     SSM_PARAM_WP_ADMIN_EMAIL           = "/clixx/wp_admin_email"
-    SSM_PARAM_ECS_CLUSTER_NAME         = "/clixx/ecs_cluster_name"  # Fixed variable name for consistency
   }))
-  # Fix network interface configuration - don't force public IPs for private instances
+
   network_interfaces {
-    associate_public_ip_address = false  # Changed to false for private subnet deployment
+    associate_public_ip_address = false
     security_groups             = [aws_security_group.ec2_sg.id]
     delete_on_termination       = true
   }
@@ -982,7 +949,6 @@ resource "aws_launch_template" "clixx_app" {
     local.custom_tags
   )
 
-  # Comprehensive dependencies
   depends_on = [
     aws_db_instance.clixx_db,
     aws_iam_instance_profile.clixx_instance_profile,
@@ -1007,30 +973,24 @@ resource "aws_launch_template" "clixx_app" {
 
 # Add SSM parameter for ECS cluster name if it doesn't exist
 resource "aws_ssm_parameter" "aws_ecs_cluster" {
-  name  = "/clixx/ecs_cluster_name"
-  type  = "String"
-  value = var.ecs_cluster_name
-  # Avoid modifying an existing parameter that might have been manually set
+  name      = "/clixx/ecs_cluster_name"
+  type      = "String"
+  value     = var.ecs_cluster_name
   overwrite = false
 }
 
 # Auto Scaling Group Configuration - update name and add zone tag
 resource "aws_autoscaling_group" "clixx_asg" {
-  name                      = "clixx-asg-primary"  # Updated name to clarify it's the primary ASG
+  name                      = "clixx-asg-primary"
   min_size                  = var.min_size
   max_size                  = var.max_size
   desired_capacity          = var.desired_capacity
   health_check_grace_period = 300
   health_check_type         = "EC2"
-  
-  # Pin this ASG to ONLY use the private app subnet in the first AZ
-  vpc_zone_identifier       = [aws_subnet.private_app[0].id]  # Use only the first AZ's subnet
-  
+  vpc_zone_identifier       = [aws_subnet.private_app[0].id]
   target_group_arns         = [aws_lb_target_group.clixx_tg.arn]
-  
-  # Configure instance warmup
   default_instance_warmup   = 300
-  
+
   launch_template {
     id      = aws_launch_template.clixx_app.id
     version = "$Latest"
@@ -1039,8 +999,8 @@ resource "aws_autoscaling_group" "clixx_asg" {
     for_each = merge(
       var.common_tags,
       {
-        Name = "clixx-asg-primary-instance"  # Updated instance name
-        AZ   = var.availability_zones[0]     # Tag with the primary AZ
+        Name = "clixx-asg-primary-instance"
+        AZ   = var.availability_zones[0]
       },
       local.custom_tags
     )
@@ -1051,15 +1011,13 @@ resource "aws_autoscaling_group" "clixx_asg" {
     }
   }
 
-  # Improve dependencies
   depends_on = [
     aws_launch_template.clixx_app,
     aws_lb_target_group.clixx_tg,
     aws_subnet.private_app,
     aws_route_table_association.private_app_rta
   ]
-  
-  # Lifecycle to ignore changes to desired capacity that might be made by AWS auto scaling
+
   lifecycle {
     ignore_changes = [desired_capacity]
   }
@@ -1073,10 +1031,7 @@ resource "aws_efs_file_system" "clixx_efs" {
   encrypted        = true
 
   lifecycle_policy {
-    # This policy moves files to the Infrequent Access (IA) storage class 
-    # if they have not been accessed for 30 days.
     transition_to_ia = "AFTER_30_DAYS"
-    # REMOVED: The transition_to_primary_storage_class line which caused the error.
   }
 
   tags = merge({ Name = "clixx-efs" }, local.custom_tags, var.common_tags)
@@ -1084,32 +1039,31 @@ resource "aws_efs_file_system" "clixx_efs" {
 
 resource "aws_efs_access_point" "clixx_access_point" {
   file_system_id = aws_efs_file_system.clixx_efs.id
-  
+
   posix_user {
-    gid = 48 # Apache default group ID
-    uid = 48 # Apache default user ID
+    gid = 48
+    uid = 48
   }
-  
+
   root_directory {
-    path = "/var/www/html" # Path for WordPress files - using the original successful path
+    path = "/var/www/html"
     creation_info {
       owner_gid   = 48
       owner_uid   = 48
       permissions = "755"
     }
   }
-  
+
   tags = merge({ Name = "clixx-efs-access-point" }, local.custom_tags, var.common_tags)
 }
 
 resource "aws_efs_mount_target" "clixx_mount_target" {
   count = length(aws_subnet.private_app)
-  
+
   file_system_id  = aws_efs_file_system.clixx_efs.id
   subnet_id       = aws_subnet.private_app[count.index].id
   security_groups = [aws_security_group.efs_sg.id]
-  
-  # Ensure mount targets are created after network configuration is complete
+
   depends_on = [
     aws_subnet.private_app,
     aws_security_group.efs_sg,
