@@ -13,7 +13,7 @@ variable "ami_name" {
 
 variable "aws_accounts" {
   type    = list(string)
-  default = ["209644361998", "924305315126", "436083576863"]
+  default = ["924305315126", "436083576863"]
 }
 
 variable "ami_regions" {

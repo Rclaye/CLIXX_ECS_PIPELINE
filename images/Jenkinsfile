@@ -1,0 +1,161 @@
+pipeline {
+    agent any
+
+    environment {
+        PATH = "${PATH}:${tool(name: 'terraform-14', type: 'terraform')}"
+        TERRAFORM_DIR = "instances"
+        PACKER_DIR = "images"
+    }
+
+    stages {
+        stage('Initialize Parameters') {
+            steps {
+                script {
+                    def userInput = input(
+                        id: 'InitParams',
+                        message: 'Provide pipeline parameters',
+                        parameters: [
+                            [$class: 'StringParameterDefinition',
+                             name: 'RUNNER',
+                             defaultValue: 'RCLAYE',
+                             description: 'Identify the runner'],
+                            [$class: 'ChoiceParameterDefinition',
+                             name: 'DEPLOY',
+                             choices: "Apply\nDestroy",
+                             description: 'Choose Apply or Destroy']
+                        ]
+                    )
+                    env.RUNNER = userInput['RUNNER']
+                    env.DEPLOY = userInput['DEPLOY']
+                }
+            }
+        }
+
+        stage('Packer AMI Build'){
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
+            steps {
+                slackSend(
+                    channel: '#stackjenkins',
+                    color: '#FFFF01',
+                    message: "CLIXX PACKER IMAGE BUILD STARTING\nUser: ${env.RUNNER}\nJob: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"
+                )
+                script {
+                    def packerAmiName = "clixx-ami-${BUILD_NUMBER}"
+                    
+                    def packerOutput = sh(
+                        script: """
+                            set -e
+                            cd ${PACKER_DIR}
+
+                            # Enable detailed Packer logging for easier debugging
+                            export PACKER_LOG=1
+                            export PACKER_LOG_PATH="packer-build-${BUILD_NUMBER}.log"
+
+                            # Explicitly install the required plugin
+                            /usr/bin/packer plugin install github.com/hashicorp/amazon
+
+                            # Run the main build command
+                            /usr/bin/packer build -force -var "ami_name=${packerAmiName}" image.pkr.hcl
+                        """, 
+                        returnStdout: true
+                    ).trim()
+
+                    echo "--- Packer Build Output ---"
+                    echo packerOutput
+                    echo "---------------------------"
+
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#2ECC71',
+                        message: """PACKER AMI BUILD SUCCESS
+AMI Name: ${packerAmiName}
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                    )
+                }
+            }
+            post {
+                failure {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#E74C3C',
+                        message: """PACKER AMI BUILD STAGE FAILED
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
+Check Jenkins logs for detailed error message."""
+                    )
+                }
+            }
+        }
+
+        stage('Terraform Init') {
+            steps {
+                slackSend(
+                    channel: '#stackjenkins',
+                    color: '#3498DB',
+                    message: "TERRAFORM INIT\nStatus: Started\nUser: ${env.RUNNER}"
+                )
+                sh "cd ${TERRAFORM_DIR} && terraform init -migrate-state"
+            }
+        }
+
+        stage('Terraform Plan') {
+            steps {
+                withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#F39C12',
+                        message: "TERRAFORM PLAN\nStatus: Started\nUser: ${env.RUNNER}\nUsing latest Clixx AMI"
+                    )
+                    sh "cd ${TERRAFORM_DIR} && terraform plan -var-file=\"\$TFVARS_FILE\" -out=tfplan -input=false"
+                }
+            }
+        }
+
+        stage('Terraform Apply / Destroy') {
+            steps {
+                withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
+                    script {
+                        if (env.DEPLOY == 'Apply') {
+                            slackSend(
+                                channel: '#stackjenkins',
+                                color: '#2ECC71',
+                                message: "TERRAFORM APPLY\nStatus: Started\nUser: ${env.RUNNER}"
+                            )
+                            sh "cd ${TERRAFORM_DIR} && terraform apply -input=false tfplan"
+                        } else {
+                            slackSend(
+                                channel: '#stackjenkins',
+                                color: '#E74C3C',
+                                message: "TERRAFORM DESTROY\nStatus: Started\nUser: ${env.RUNNER}"
+                            )
+                            sh "cd ${TERRAFORM_DIR} && terraform destroy -var-file=\"\$TFVARS_FILE\" -auto-approve"
+                        }
+                    }
+                }
+            }
+        }
+    } // End of stages
+
+    post {
+        always {
+            // Remove the cleanup of ami.auto.tfvars since we don't create it anymore
+        }
+        success {
+            slackSend(
+                channel: '#stackjenkins',
+                color: '#2ECC71',
+                message: "PIPELINE COMPLETED SUCCESSFULLY\nJob: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"
+            )
+        }
+        failure {
+            slackSend(
+                channel: '#stackjenkins',
+                color: '#E74C3C',
+                message: "PIPELINE FAILED\nJob: ${env.JOB_NAME} [${env.BUILD_NUMBER}]\nSee Jenkins logs for details."
+            )
+        }
+    } // End of post
+}
