@@ -2,7 +2,8 @@ pipeline {
     agent any
 
     environment {
-        PATH = "${PATH}:${tool(name: 'terraform-14', type: 'terraform')}"
+        PATH = "${PATH}:${getTerraformPath()}"
+        VERSION = "1.0.${BUILD_NUMBER}"
         TERRAFORM_DIR = "instances"
         PACKER_DIR = "images"
     }
@@ -39,123 +40,196 @@ pipeline {
                 slackSend(
                     channel: '#stackjenkins',
                     color: '#FFFF01',
-                    message: "CLIXX PACKER IMAGE BUILD STARTING\nUser: ${env.RUNNER}\nJob: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"
+                    message: """CLIXX PACKER IMAGE BUILD STARTING
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 )
                 script {
-                    def packerAmiName = "clixx-ami-${BUILD_NUMBER}"
-                    
-                    def packerOutput = sh(
-                        script: """
+                    try {
+                        // Use a consistent name pattern that Terraform can filter on
+                        def packerAmiName = "clixx-ami-${BUILD_NUMBER}"
+                        def packerOutput = sh(script: """
                             set -e
                             cd ${PACKER_DIR}
-
-                            # Enable detailed Packer logging for easier debugging
                             export PACKER_LOG=1
-                            export PACKER_LOG_PATH="packer-build-${BUILD_NUMBER}.log"
-
-                            # Explicitly install the required plugin
+                            export PACKER_LOG_PATH=$WORKSPACE/packer.log
                             /usr/bin/packer plugin install github.com/hashicorp/amazon
-
-                            # Run the main build command
                             /usr/bin/packer build -force -var "ami_name=${packerAmiName}" image.pkr.hcl
-                        """, 
-                        returnStdout: true
-                    ).trim()
+                        """, returnStdout: true).trim()
 
-                    echo "--- Packer Build Output ---"
-                    echo packerOutput
-                    echo "---------------------------"
-
+                        // Parsing the AMI ID is still useful for notifications and logging
+                        def amiIdMatcher = (packerOutput =~ /(?m)us-east-1: (ami-[-a-z0-9]+)/)
+                        if (amiIdMatcher.find()) {
+                            env.AMI_ID = amiIdMatcher.group(1)
+                            echo "Successfully built AMI ID: ${env.AMI_ID}"
+                        } else {
+                            // This is no longer a fatal error for Terraform, but it's good to know
+                            echo "Warning: Could not parse AMI ID from Packer output for notification."
+                        }
+                    } catch (e) {
+                        error("Packer build failed: ${e.getMessage()}")
+                    }
+                }
+            }
+            post {
+                success {
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#2ECC71',
                         message: """PACKER AMI BUILD SUCCESS
-AMI Name: ${packerAmiName}
-User: ${env.RUNNER}
-Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
-                    )
-                }
-            }
-            post {
-                failure {
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#E74C3C',
-                        message: """PACKER AMI BUILD STAGE FAILED
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
-Check Jenkins logs for detailed error message."""
+AMI ID: ${env.AMI_ID ?: 'Unknown'}""" // Use the parsed AMI_ID
                     )
                 }
             }
         }
 
         stage('Terraform Init') {
+            // This stage is fine for both Apply and Destroy workflows
             steps {
                 slackSend(
                     channel: '#stackjenkins',
                     color: '#3498DB',
-                    message: "TERRAFORM INIT\nStatus: Started\nUser: ${env.RUNNER}"
+                    message: """TERRAFORM INIT
+Status: Started
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 )
-                sh "cd ${TERRAFORM_DIR} && terraform init -migrate-state"
+                sh """
+                    cd ${TERRAFORM_DIR}
+                    terraform init -migrate-state
+                """
             }
         }
 
         stage('Terraform Plan') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#F39C12',
-                        message: "TERRAFORM PLAN\nStatus: Started\nUser: ${env.RUNNER}\nUsing latest Clixx AMI"
+                        message: """TERRAFORM PLAN
+Status: Started
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                     )
-                    sh "cd ${TERRAFORM_DIR} && terraform plan -var-file=\"\$TFVARS_FILE\" -out=tfplan -input=false"
+                    sh """
+                        cd ${TERRAFORM_DIR}
+                        # The -var="ec2_ami=..." is now removed.
+                        # Terraform will find the AMI using its data source.
+                        terraform plan -var-file="\$TFVARS_FILE" -out=tfplan -input=false // <-- CHANGED
+                    """
                 }
             }
         }
 
-        stage('Terraform Apply / Destroy') {
+        stage('Terraform Apply') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
-                    script {
-                        if (env.DEPLOY == 'Apply') {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#2ECC71',
+                        message: """TERRAFORM APPLY
+Status: Started
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                    )
+                    sh """
+                        cd ${TERRAFORM_DIR}
+                        terraform apply -input=false tfplan
+                    """
+                }
+            }
+        }
+    } // End of main stages block
+
+    post {
+        cleanup {
+            script {
+                // This logic determines if a destroy should run based on the DEPLOY parameter or pipeline status
+                def destroyInfra = false
+                if (env.DEPLOY == 'Destroy') {
+                    destroyInfra = true
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#E74C3C',
+                        message: "DESTROY explicitly chosen by ${env.RUNNER}. Removing infrastructure."
+                    )
+                } else if (currentBuild.currentResult == 'SUCCESS' && env.DEPLOY == 'Apply') {
+                    try {
+                        input(
+                            id: 'destroy_confirm',
+                            message: "Deployment successful. Do you want to destroy this environment?",
+                            parameters: [
+                                [$class: 'BooleanParameterDefinition', defaultValue: false, description: 'Run terraform destroy?', name: 'confirm']
+                            ]
+                        )
+                        destroyInfra = true // User clicked "Proceed"
+                        slackSend(
+                            channel: '#stackjenkins',
+                            color: '#E74C3C',
+                            message: "DESTROY APPROVED by ${env.RUNNER}. Removing infrastructure."
+                        )
+                    } catch(err) {
+                        // User clicked "Abort", do nothing.
+                        slackSend(
+                            channel: '#stackjenkins',
+                            color: '#2ECC71',
+                            message: "Destroy not approved. Infrastructure remains."
+                        )
+                    }
+                } else if (currentBuild.currentResult != 'SUCCESS' && env.DEPLOY == 'Apply') {
+                    // Automatically clean up if the Apply pipeline failed
+                    destroyInfra = true
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#C0392B',
+                        message: "PIPELINE FAILED. Triggering automatic cleanup and destroy."
+                    )
+                }
+
+                if (destroyInfra) {
+                    echo "Proceeding with Terraform Destroy."
+                    withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
+                        try {
+                            sh """
+                                set -e
+                                cd ${TERRAFORM_DIR}
+                                echo "Initializing Terraform for destroy..."
+                                terraform init -migrate-state
+
+                                echo "Destroying infrastructure..."
+                                # The -var="ec2_ami=..." is removed here too.
+                                # Your destroy plan doesn't need it.
+                                terraform destroy -var-file="\$TFVARS_FILE" -auto-approve // <-- CHANGED
+                            """
                             slackSend(
                                 channel: '#stackjenkins',
-                                color: '#2ECC71',
-                                message: "TERRAFORM APPLY\nStatus: Started\nUser: ${env.RUNNER}"
+                                color: '#9B59B6',
+                                message: "${env.RUNNER}'s TERRAFORM DESTROY SUCCESSFUL."
                             )
-                            sh "cd ${TERRAFORM_DIR} && terraform apply -input=false tfplan"
-                        } else {
+                        } catch (e) {
                             slackSend(
                                 channel: '#stackjenkins',
-                                color: '#E74C3C',
-                                message: "TERRAFORM DESTROY\nStatus: Started\nUser: ${env.RUNNER}"
+                                color: '#C0392B',
+                                message: "ERROR: TERRAFORM DESTROY FAILED. Manual cleanup may be required."
                             )
-                            sh "cd ${TERRAFORM_DIR} && terraform destroy -var-file=\"\$TFVARS_FILE\" -auto-approve"
+                            throw e
                         }
                     }
                 }
             }
         }
-    } // End of stages
+    } // End of post block
+}
 
-    post {
-        always {
-            // Remove the cleanup of ami.auto.tfvars since we don't create it anymore
-        }
-        success {
-            slackSend(
-                channel: '#stackjenkins',
-                color: '#2ECC71',
-                message: "PIPELINE COMPLETED SUCCESSFULLY\nJob: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"
-            )
-        }
-        failure {
-            slackSend(
-                channel: '#stackjenkins',
-                color: '#E74C3C',
-                message: "PIPELINE FAILED\nJob: ${env.JOB_NAME} [${env.BUILD_NUMBER}]\nSee Jenkins logs for details."
-            )
-        }
-    } // End of post
+def getTerraformPath() {
+    return tool(name: 'terraform-14', type: 'terraform')
 }
