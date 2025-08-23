@@ -1067,16 +1067,18 @@ resource "aws_autoscaling_group" "clixx_asg" {
 
 # --- File System (EFS) Resources ---
 resource "aws_efs_file_system" "clixx_efs" {
-  creation_token = "clixx-efs-deploy"
+  creation_token   = "clixx-efs-deploy"
   performance_mode = "generalPurpose"
-  throughput_mode = "bursting"
-  encrypted       = true
-  
+  throughput_mode  = "bursting"
+  encrypted        = true
+
   lifecycle_policy {
-    transition_to_ia                      = "AFTER_30_DAYS"
-    transition_to_primary_storage_class = "AFTER_1_ACCESS"
+    # This policy moves files to the Infrequent Access (IA) storage class 
+    # if they have not been accessed for 30 days.
+    transition_to_ia = "AFTER_30_DAYS"
+    # REMOVED: The transition_to_primary_storage_class line which caused the error.
   }
-  
+
   tags = merge({ Name = "clixx-efs" }, local.custom_tags, var.common_tags)
 }
 
