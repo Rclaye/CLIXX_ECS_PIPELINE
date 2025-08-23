@@ -23,11 +23,12 @@ variable "ami_regions" {
 
 data "amazon-ami" "ecs_source_ami" {
   filters = {
-    name                = "amzn2-ami-ecs-hvm-*-x86_64-ebs"
+    name                = "amzn2-ami-ecs-hvm-*-x86_64-gp2"
     virtualization-type = "hvm"
     root-device-type    = "ebs"
   }
-  owners      = ["436083576863"]
+  # CORRECTED: Use "amazon" to find the official public AMIs
+  owners      = ["amazon"]
   most_recent = true
   region      = var.aws_region
 }
@@ -37,9 +38,9 @@ source "amazon-ebs" "ecs_optimized" {
   instance_type = var.aws_instance_type
   ssh_username  = "ec2-user"
 
-  ami_name      = var.ami_name
-  ami_regions   = var.ami_regions
-  ami_users     = var.aws_accounts
+  ami_name       = var.ami_name
+  ami_regions    = var.ami_regions
+  ami_users      = var.aws_accounts
   snapshot_users = var.aws_accounts
   encrypt_boot   = false
 
