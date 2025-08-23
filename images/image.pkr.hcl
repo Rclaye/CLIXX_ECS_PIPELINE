@@ -27,7 +27,7 @@ data "amazon-ami" "ecs_source_ami" {
     virtualization-type = "hvm"
     root-device-type    = "ebs"
   }
-  owners      = ["924305315126"]
+  owners      = ["436083576863"]
   most_recent = true
   region      = var.aws_region
 }
