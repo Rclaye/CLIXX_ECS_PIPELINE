@@ -40,7 +40,7 @@ pipeline {
                 slackSend(
                     channel: '#stackjenkins',
                     color: '#FFFF01',
-                    message: """CLIXX PACKER IMAGE BUILD IN PROGRESS
+                    message: """CLIXX PACKER IMAGE BUILD STARTING
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 )
