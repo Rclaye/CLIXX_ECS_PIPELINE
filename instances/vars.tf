@@ -180,12 +180,13 @@ variable "ec2_ami" {
   default     = "ami-0de716d6197524dd9" # Restored default for bastion hosts. App AMI is sourced via data.aws_ami.clixx_ami
 }
 
-# Add a dedicated variable for AMI ID that gets passed from Jenkins
-variable "ami_id" {
-  description = "AMI ID passed from Jenkins pipeline (takes precedence over ec2_ami for application instances)"
+# ADDED: New variable to accept the AMI ID from the Jenkins pipeline
+variable "app_ami_id" {
+  description = "The specific AMI ID for the application, passed from the CI/CD pipeline."
   type        = string
-  default     = ""  # Default to empty, will be overridden by ami.auto.tfvars
 }
+
+# REMOVED: The old "ami_id" variable is no longer needed
 
 # Auto Scaling variables
 variable "min_size" {

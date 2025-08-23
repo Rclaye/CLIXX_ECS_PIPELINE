@@ -40,13 +40,12 @@ pipeline {
                 slackSend(
                     channel: '#stackjenkins',
                     color: '#FFFF01',
-                    message: """CLIXX PACKER IMAGE BUILD STARTING
+                    message: """CLIXX PACKER IMAGE BUILD IN PROGRESS
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 )
                 script {
                     try {
-                        // Use a consistent name pattern that Terraform can filter on
                         def packerAmiName = "clixx-ami-${BUILD_NUMBER}"
                         def packerOutput = sh(script: """
                             set -e
@@ -57,16 +56,15 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                             /usr/bin/packer build -force -var "ami_name=${packerAmiName}" image.pkr.hcl
                         """, returnStdout: true).trim()
 
-                        // Parsing the AMI ID is still useful for notifications and logging
                         def amiIdMatcher = (packerOutput =~ /(?m)us-east-1: (ami-[-a-z0-9]+)/)
                         if (amiIdMatcher.find()) {
                             env.AMI_ID = amiIdMatcher.group(1)
                             echo "Successfully built AMI ID: ${env.AMI_ID}"
                         } else {
-                            // This is no longer a fatal error for Terraform, but it's good to know
-                            echo "Warning: Could not parse AMI ID from Packer output for notification."
+                            error("Could not parse AMI ID from Packer output.")
                         }
                     } catch (e) {
+                        // This 'catch' block will execute if the sh script fails
                         error("Packer build failed: ${e.getMessage()}")
                     }
                 }
@@ -79,14 +77,13 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                         message: """PACKER AMI BUILD SUCCESS
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
-AMI ID: ${env.AMI_ID ?: 'Unknown'}""" // Use the parsed AMI_ID
+AMI ID: ${env.AMI_ID}"""
                     )
                 }
             }
         }
 
         stage('Terraform Init') {
-            // This stage is fine for both Apply and Destroy workflows
             steps {
                 slackSend(
                     channel: '#stackjenkins',
@@ -104,9 +101,6 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
         }
 
         stage('Terraform Plan') {
-            when {
-                expression { env.DEPLOY == 'Apply' }
-            }
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                     slackSend(
@@ -119,18 +113,14 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                     )
                     sh """
                         cd ${TERRAFORM_DIR}
-                        # The -var="ec2_ami=..." is now removed.
-                        # Terraform will find the AMI using its data source.
-                        terraform plan -var-file="\$TFVARS_FILE" -out=tfplan -input=false // <-- CHANGED
+                        # CORRECTED: Pass the AMI_ID to the 'app_ami_id' Terraform variable
+                        terraform plan -var="app_ami_id=${env.AMI_ID}" -var-file="\$TFVARS_FILE" -out=tfplan -input=false
                     """
                 }
             }
         }
 
         stage('Terraform Apply') {
-            when {
-                expression { env.DEPLOY == 'Apply' }
-            }
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                     slackSend(
@@ -153,16 +143,9 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
     post {
         cleanup {
             script {
-                // This logic determines if a destroy should run based on the DEPLOY parameter or pipeline status
                 def destroyInfra = false
-                if (env.DEPLOY == 'Destroy') {
-                    destroyInfra = true
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#E74C3C',
-                        message: "DESTROY explicitly chosen by ${env.RUNNER}. Removing infrastructure."
-                    )
-                } else if (currentBuild.currentResult == 'SUCCESS' && env.DEPLOY == 'Apply') {
+
+                if (currentBuild.currentResult == 'SUCCESS') {
                     try {
                         input(
                             id: 'destroy_confirm',
@@ -171,22 +154,21 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                                 [$class: 'BooleanParameterDefinition', defaultValue: false, description: 'Run terraform destroy?', name: 'confirm']
                             ]
                         )
-                        destroyInfra = true // User clicked "Proceed"
+                        destroyInfra = true
                         slackSend(
                             channel: '#stackjenkins',
                             color: '#E74C3C',
                             message: "DESTROY APPROVED by ${env.RUNNER}. Removing infrastructure."
                         )
                     } catch(err) {
-                        // User clicked "Abort", do nothing.
+                        destroyInfra = false
                         slackSend(
                             channel: '#stackjenkins',
                             color: '#2ECC71',
                             message: "Destroy not approved. Infrastructure remains."
                         )
                     }
-                } else if (currentBuild.currentResult != 'SUCCESS' && env.DEPLOY == 'Apply') {
-                    // Automatically clean up if the Apply pipeline failed
+                } else {
                     destroyInfra = true
                     slackSend(
                         channel: '#stackjenkins',
@@ -206,9 +188,8 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                                 terraform init -migrate-state
 
                                 echo "Destroying infrastructure..."
-                                # The -var="ec2_ami=..." is removed here too.
-                                # Your destroy plan doesn't need it.
-                                terraform destroy -var-file="\$TFVARS_FILE" -auto-approve // <-- CHANGED
+                                # CORRECTED: Use the 'app_ami_id' variable for the destroy command
+                                terraform destroy -var="app_ami_id=${env.AMI_ID}" -var-file="\$TFVARS_FILE" -auto-approve
                             """
                             slackSend(
                                 channel: '#stackjenkins',

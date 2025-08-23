@@ -23,16 +23,7 @@ locals {
   timestamp = formatdate("YYYYMMDDhhmmss", timestamp())
 }
 
-# --- Data source for the AMI from the Jenkins pipeline ---
-data "aws_ami" "clixx_ami" {
-  most_recent = true
-  owners      = ["436083576863"]  # The account ID that shared the AMI with you
-  
-  filter {
-    name   = "name"
-    values = ["clixx-ami-*"]  # Filter for AMIs following the clixx-ami-<number> pattern
-  }
-}
+# REMOVED: The data source for the AMI is no longer needed as the ID is passed in directly.
 
 # Security Groups for VPCs, EC2, EFS, RDS, and Load Balancer
 # ALB Security Group - allows inbound HTTP/HTTPS from anywhere
@@ -869,7 +860,10 @@ resource "aws_lb_listener" "clixx_https" {
 resource "aws_launch_template" "clixx_app" {
   name        = "clixx-launch-template"
   description = "Launch template for Clixx retail application"
-  image_id      = data.aws_ami.clixx_ami.id  # Use the local variable that prioritizes the Jenkins AMI ID
+  
+  # CORRECTED: Use the variable passed from the Jenkins pipeline
+  image_id      = var.app_ami_id
+  
   instance_type = var.ec2_instance_type
   key_name      = var.private_key_name  # Using private_key_name from vars.tf
 
@@ -1079,10 +1073,7 @@ resource "aws_efs_file_system" "clixx_efs" {
   encrypted       = true
   
   lifecycle_policy {
-    transition_to_ia = "AFTER_30_DAYS"
-  }
-  
-  lifecycle_policy {
+    transition_to_ia                      = "AFTER_30_DAYS"
     transition_to_primary_storage_class = "AFTER_1_ACCESS"
   }
   

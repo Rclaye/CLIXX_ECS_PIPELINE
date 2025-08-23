@@ -4,7 +4,10 @@
 resource "aws_launch_template" "clixx_app_secondary" {
   name        = "clixx-launch-template-secondary"
   description = "Launch template for Clixx retail application in secondary AZ"
-  image_id      = data.aws_ami.clixx_ami.id  # Use the same AMI ID logic as primary
+  
+  # CORRECTED: Use the variable passed from the Jenkins pipeline
+  image_id      = var.app_ami_id
+  
   instance_type = var.ec2_instance_type
   key_name      = var.private_key_name
 
