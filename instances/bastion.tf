@@ -25,42 +25,10 @@ resource "aws_iam_instance_profile" "bastion_profile" {
   role = aws_iam_role.bastion_role.name
 }
 
-# Security Group for Bastion Host
-resource "aws_security_group" "bastion_sg" {
-  name        = "clixx-bastion-sg"
-  description = "Security group for bastion host"
-  vpc_id      = aws_vpc.main.id
-
-  ingress {
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = var.bastion_allowed_cidrs
-    description = "SSH access to bastion host"
-  }
-
-  ingress {
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "HTTP access to bastion host"
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = merge(var.common_tags, { Name = "clixx-bastion-sg" })
-}
-
 # Bastion Host Instance
 resource "aws_instance" "bastion" {
-  # FIX: Reverted to using a variable for the bastion AMI ID
-  ami           = var.bastion_ami_id
+  # Use the same AMI selection pattern as other resources
+  ami           = var.bastion_ami_id != "" ? var.bastion_ami_id : var.ec2_ami
   instance_type = var.bastion_instance_type
   subnet_id     = aws_subnet.public[0].id
   vpc_security_group_ids = [aws_security_group.bastion_sg.id]

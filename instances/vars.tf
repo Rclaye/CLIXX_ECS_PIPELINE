@@ -88,7 +88,7 @@ variable "bastion_instance_type" {
 variable "bastion_ami_id" {
   description = "AMI ID for the bastion host (defaults to ec2_ami if empty)"
   type        = string
-  default     = "ami-0de716d6197524dd9"
+  default     = "ami-00ca32bbc84273381"
 }
 
 variable "bastion_key_name" {
@@ -131,6 +131,7 @@ variable "admin_ips" {
 variable "db_name" {
   description = "Name of the database"
   type        = string
+  default     = "wordpressdb"  # Updated to match the Clixx application
 }
 
 variable "db_user" {
@@ -153,7 +154,7 @@ variable "db_instance_class" {
 variable "db_snapshot_identifier" {
   description = "Snapshot identifier for RDS instance restoration"
   type        = string
-  default     = "arn:aws:rds:us-east-1:924305315126:snapshot:wordpressdb-snapshot"  # Remove the hardcoded ARN to make it more configurable
+  default     = ""  # Remove the hardcoded ARN to make it more configurable
 }
 
 # EC2 variables
@@ -175,18 +176,10 @@ variable "ec2_key_name" {
 }
 
 variable "ec2_ami" {
-  description = "AMI ID for EC2 instances. Now used for the bastion host. Application AMIs are sourced dynamically."
+  description = "AMI ID for EC2 instances"
   type        = string
-  default     = "ami-0de716d6197524dd9" # Restored default for bastion hosts. App AMI is sourced via data.aws_ami.clixx_ami
+  default     = "" # Amazon Linux 2 AMI ID - latest version
 }
-
-# ADDED: New variable to accept the AMI ID from the Jenkins pipeline
-variable "app_ami_id" {
-  description = "The specific AMI ID for the application, passed from the CI/CD pipeline."
-  type        = string
-}
-
-# REMOVED: The old "ami_id" variable is no longer needed
 
 # Auto Scaling variables
 variable "min_size" {
@@ -219,7 +212,7 @@ variable "certificate_arn" {
 }
 
 variable "certificate_domain" {
-  description = "Domain name for the certificate to lookup (e.g., *.example.com)"
+  description = "Domain name on the ACM certificate to use with the load balancer"
   type        = string
   default     = "*.stack-claye.com"
 }
@@ -273,6 +266,18 @@ variable "wp_admin_email" {
   sensitive   = true
 }
 
+# # Cross-account access variables
+# variable "target_account_id" {
+#   description = "The AWS Account ID to assume the role into"
+#   type        = string
+# }
+
+# variable "target_role_name" {
+#   description = "Name of the IAM role to assume in the target account"
+#   type        = string
+#   default     = "Engineer"
+# }
+
 # ECR settings
 variable "ecr_repository_name" {
   description = "Name of the ECR repository for Clixx application"
@@ -286,23 +291,25 @@ variable "ecr_repository_url" {
   default     = "924305315126.dkr.ecr.us-east-1.amazonaws.com/clixx-repository"
 }
 
-variable "image_tag" {
-  description = "Tag for the Docker image"
+# EFS Throughput Mode
+variable "efs_throughput_mode" {
+  description = "Throughput mode for the EFS file system"
   type        = string
-  default     = "clixx-img-1.0" # Corrected image tag
+  default     = "bursting"
 }
 
-variable "owner" {
-  description = "Owner of the ECR repository"
+# EFS Performance Mode
+variable "efs_performance_mode" {
+  description = "Performance mode for the EFS file system"
   type        = string
-  default     = "924305315126"
+  default     = "generalPurpose"
 }
 
 # ECS Cluster Name
 variable "ecs_cluster_name" {
   description = "Name of the ECS cluster"
   type        = string
-  default     = "clixx-cluster-rc" # Changed default name
+  default     = "clixx-cluster"
 }
 
 # ECS Service Name
@@ -312,6 +319,26 @@ variable "ecs_service_name" {
   default     = "clixx-app-service"
 }
 
+# Key Pair for EC2
+variable "key_pair_name" {
+  description = "Key pair name for EC2 instances"
+  type        = string
+  default     = "myec2kp_priv"  # Use same as private_key_name default
+}
+
+# NAT Gateway
+variable "enable_nat_gateway" {
+  description = "Whether to create a NAT gateway"
+  type        = bool
+  default     = true
+}
+
+# Custom Tags
+variable "custom_tags" {
+  description = "Additional custom tags"
+  type        = map(string)
+  default     = {}
+}
 # Cross-account access variables
 variable "target_account_id" {
   description = "The AWS Account ID to assume the role into"

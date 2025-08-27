@@ -1,8 +1,5 @@
 # VPC 12 subnet infrastructure deployment of the Clixx Application.
-
-# Get current AWS account ID
-data "aws_caller_identity" "current" {}
-
+# Main.tf file for deploying security groups, RDS instances, and other resources.
 locals {
   custom_tags = {
     owner       = "richard.claye@gmail.com"
@@ -23,27 +20,18 @@ locals {
   timestamp = formatdate("YYYYMMDDhhmmss", timestamp())
 }
 
-# Security Groups for VPCs, EC2, EFS, RDS, and Load Balancer
-# ALB Security Group - allows inbound HTTP/HTTPS from anywhere
-resource "aws_security_group" "alb_sg" {
-  name        = "clixx-alb-sg"
-  description = "Security group for Application Load Balancer"
+# Security group for the Bastion Host
+resource "aws_security_group" "bastion_sg" {
+  name        = "clixx-bastion-sg"
+  description = "Security group for Bastion Host"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description = "HTTP from anywhere"
-    from_port   = 80
-    to_port     = 80
+    description = "SSH from My IP"
+    from_port   = 22
+    to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    description = "HTTPS from anywhere"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = ["0.0.0.0/0"] # Should be restricted to a specific IP in production
   }
 
   egress {
@@ -54,35 +42,32 @@ resource "aws_security_group" "alb_sg" {
   }
 
   tags = merge({
-    Name = "clixx-alb-sg"
+    Name = "clixx-bastion-sg"
   }, local.custom_tags)
-
-  depends_on = [aws_vpc.main]
 }
 
-# EC2 Security Group - allows HTTP/HTTPS from ALB, SSH from Bastion
+# Security group for EC2 instances with direct public access for NLB
 resource "aws_security_group" "ec2_sg" {
   name        = "clixx-ec2-sg"
   description = "Security group for EC2 instances"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "HTTP from ALB"
-    from_port       = 80
-    to_port         = 80
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb_sg.id]
+    description = "HTTP from anywhere - for NLB"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
   ingress {
-    description     = "HTTPS from ALB"
-    from_port       = 443
-    to_port         = 443
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb_sg.id]
+    description = "HTTPS from anywhere - for NLB and SSM"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
-  # Updated: SSH access from bastion only
   ingress {
     description     = "SSH from Bastion"
     from_port       = 22
@@ -91,25 +76,6 @@ resource "aws_security_group" "ec2_sg" {
     security_groups = [aws_security_group.bastion_sg.id]
   }
 
-  # Add rule for service discovery DNS queries
-  ingress {
-    description = "DNS for Service Discovery"
-    from_port   = 53
-    to_port     = 53
-    protocol    = "udp"
-    cidr_blocks = [var.vpc_cidr]
-  }
-  
-  # Add rule for container port access from other containers
-  ingress {
-    description = "Container traffic"
-    from_port   = 0
-    to_port     = 65535
-    protocol    = "tcp"
-    self        = true
-  }
-
-  # Remove direct reference to rds_sg in ec2_sg
   egress {
     from_port   = 0
     to_port     = 0
@@ -121,40 +87,22 @@ resource "aws_security_group" "ec2_sg" {
     Name = "clixx-ec2-sg"
   }, local.custom_tags)
 
-  depends_on = [aws_vpc.main, aws_security_group.alb_sg, aws_security_group.bastion_sg]
 }
 
 # EFS Security Group - allows NFS from EC2 instances
 resource "aws_security_group" "efs_sg" {
   name        = "clixx-efs-sg"
-  description = "Security group for EFS Mount Targets"
+  description = "Security Group for EFS"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "NFS from EC2 instances"
     from_port       = 2049
     to_port         = 2049
     protocol        = "tcp"
     security_groups = [aws_security_group.ec2_sg.id]
-  }
-
-  ingress {
-    description = "NFS from VPC CIDR"
-    from_port   = 2049
-    to_port     = 2049
-    protocol    = "tcp"
-    cidr_blocks = [var.vpc_cidr]  # Allow from the entire VPC
+    description     = "NFS access from EC2 SG"
   }
   
-  # Add rule to allow NFS traffic from bastion hosts for troubleshooting
-  ingress {
-    description     = "NFS from Bastion hosts"
-    from_port       = 2049
-    to_port         = 2049
-    protocol    = "tcp"
-    security_groups = [aws_security_group.bastion_sg.id]
-  }
-
   egress {
     from_port   = 0
     to_port     = 0
@@ -162,35 +110,31 @@ resource "aws_security_group" "efs_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = merge({
-    Name  = "clixx-efs-sg"
-    Owner = "Richard.claye@gmail.com"
-  }, local.custom_tags)
-
-  depends_on = [aws_vpc.main, aws_security_group.ec2_sg]
+  tags = {
+    Name = "clixx-efs-sg"
+  }
 }
 
-# RDS Security Group - allows MySQL/PostgreSQL from EC2 instances and bastion
+# RDS Security Group - allows MySQL/PostgreSQL from EC2 instances
 resource "aws_security_group" "rds_sg" {
   name        = "clixx-rds-sg"
-  description = "Security group for RDS instances"
+  description = "Security Group for RDS"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "MySQL from EC2 instances"
     from_port       = 3306
     to_port         = 3306
     protocol        = "tcp"
     security_groups = [aws_security_group.ec2_sg.id]
+    description     = "MySQL access from EC2 SG"
   }
   
-  # Add MySQL access from bastion for management
   ingress {
-    description     = "MySQL from Bastion Host"
-    from_port       = 3306
-    to_port         = 3306
-    protocol        = "tcp"
-    security_groups = [aws_security_group.bastion_sg.id]
+    from_port   = 3306
+    to_port     = 3306
+    protocol    = "tcp"
+    cidr_blocks = var.private_app_subnet_cidrs
+    description = "MySQL access from private app subnets"
   }
 
   egress {
@@ -200,36 +144,25 @@ resource "aws_security_group" "rds_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = merge({
+  tags = {
     Name = "clixx-rds-sg"
-  }, local.custom_tags)
-
-  depends_on = [aws_vpc.main, aws_security_group.ec2_sg]
+  }
 }
 
 # Oracle DB Security Group
 resource "aws_security_group" "oracle_sg" {
   name        = "clixx-oracle-sg"
-  description = "Security group for Oracle database instances"
+  description = "Security Group for Oracle DB"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "Oracle DB from EC2 instances"
     from_port       = 1521
     to_port         = 1521
     protocol        = "tcp"
     security_groups = [aws_security_group.ec2_sg.id]
+    description     = "Oracle access from EC2 SG"
   }
   
-  # Add Oracle access from bastion for management
-  ingress {
-    description     = "Oracle DB from Bastion Host"
-    from_port       = 1521
-    to_port         = 1521
-    protocol        = "tcp"
-    security_groups = [aws_security_group.bastion_sg.id]
-  }
-
   egress {
     from_port   = 0
     to_port     = 0
@@ -241,7 +174,7 @@ resource "aws_security_group" "oracle_sg" {
     Name = "clixx-oracle-sg"
   }, local.custom_tags)
 
-  depends_on = [aws_vpc.main, aws_security_group.ec2_sg, aws_security_group.bastion_sg]
+  depends_on = [aws_vpc.main, aws_security_group.ec2_sg]
 }
 
 # Update Database Subnet Group to use all DB subnets
@@ -311,21 +244,24 @@ resource "aws_db_snapshot_copy" "clixx_snapshot_copy" {
 
 # RDS Instance - restored from copied snapshot
 resource "aws_db_instance" "clixx_db" {
-  identifier                 = "clixx-db-instance"
-  instance_class             = var.db_instance_class
-  snapshot_identifier        = aws_db_snapshot_copy.clixx_snapshot_copy.id
-  vpc_security_group_ids     = [aws_security_group.rds_sg.id]
-  db_subnet_group_name       = aws_db_subnet_group.clixx_db_subnet_group.name
-  multi_az                   = true
-  publicly_accessible        = false
-  skip_final_snapshot        = true
-  storage_encrypted          = true
-  apply_immediately          = true
+  identifier             = "clixx-db-instance"
+  instance_class         = var.db_instance_class
+  snapshot_identifier    = aws_db_snapshot_copy.clixx_snapshot_copy.id
+  vpc_security_group_ids = [aws_security_group.rds_sg.id]
+  db_subnet_group_name   = aws_db_subnet_group.clixx_db_subnet_group.name
+  multi_az               = true  
+  publicly_accessible    = false
+  skip_final_snapshot    = true  
+  storage_encrypted      = true
+  apply_immediately      = true  
+
   auto_minor_version_upgrade = false
-  backup_retention_period    = 0
-  backup_window              = null
-  maintenance_window         = "Mon:00:00-Mon:03:00"
-  parameter_group_name       = aws_db_parameter_group.mysql80.name
+  
+  backup_retention_period = 0
+  backup_window           = null
+  maintenance_window      = "Mon:00:00-Mon:03:00"
+  
+  parameter_group_name = aws_db_parameter_group.mysql80.name
   
   tags = merge(
     var.common_tags,
@@ -357,31 +293,109 @@ data "aws_route53_zone" "clixx_zone" {
   name = var.domain_name
 }
 
-# CREATE A RECORD IN THE ZONE FOR THE ALB (ROOT DOMAIN) - A RECORD ALIAS METHOD
+# Network Load Balancer (NLB) Configuration
+resource "aws_lb" "clixx_nlb" {
+  name               = "clixx-nlb"
+  internal           = false
+  load_balancer_type = "network"
+  subnets            = aws_subnet.public[*].id
+  enable_cross_zone_load_balancing = true
+
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-nlb"
+    },
+    local.custom_tags
+  )
+
+  depends_on = [aws_subnet.public]
+}
+
+# Target group for NLB
+resource "aws_lb_target_group" "clixx_tg" {
+  name        = "clixx-target-group"
+  # --- FIX: Changed port to 80 to match the container hostPort ---
+  port        = 80
+  protocol    = "TCP"
+  vpc_id      = aws_vpc.main.id
+  target_type = "instance"
+
+  health_check {
+    enabled             = true
+    protocol            = "HTTP"
+    path                = "/"
+    port                = "traffic-port"
+    healthy_threshold   = 3
+    unhealthy_threshold = 3
+    timeout             = 6
+    interval            = 30
+  }
+
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-target-group"
+    },
+    local.custom_tags
+  )
+
+  depends_on = [aws_vpc.main]
+}
+
+# NLB listener to forward traffic to the target group
+resource "aws_lb_listener" "clixx_http_listener" {
+  load_balancer_arn = aws_lb.clixx_nlb.arn
+  port              = "80"
+  protocol          = "TCP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.clixx_tg.arn
+  }
+}
+
+# NLB HTTPS listener (if you have certificates set up)
+resource "aws_lb_listener" "clixx_https_listener" {
+  load_balancer_arn = aws_lb.clixx_nlb.arn
+  port              = "443"
+  protocol          = "TLS"
+  certificate_arn   = data.aws_acm_certificate.clixx_cert.arn
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.clixx_tg.arn
+  }
+}
+
+# A-RECORD ALIAS for the root domain
 resource "aws_route53_record" "clixx_existing_record" {
   count   = var.create_existing_record ? 1 : 0
   zone_id = data.aws_route53_zone.clixx_zone.id
   name    = var.domain_name
   type    = "A"
   alias {
-    name                   = aws_lb.clixx_alb.dns_name
-    zone_id                = aws_lb.clixx_alb.zone_id
+    name                   = aws_lb.clixx_nlb.dns_name
+    zone_id                = aws_lb.clixx_nlb.zone_id
     evaluate_target_health = true
   }
 }
 
-# CREATE A RECORD IN THE ZONE FOR THE ALB (SUBDOMAIN) - CNAME METHOD
+# A-RECORD ALIAS for the subdomain
 resource "aws_route53_record" "clixx_record" {
   count   = var.create_dns_record ? 1 : 0
   zone_id = data.aws_route53_zone.clixx_zone.id
   name    = "${var.new_record}.${trimsuffix(data.aws_route53_zone.clixx_zone.name, ".")}"
-  type    = "CNAME"
-  ttl     = 300
-  records = ["${aws_lb.clixx_alb.dns_name}."]
-  depends_on = [aws_lb.clixx_alb]
+  type    = "A"
+  alias {
+    name                   = aws_lb.clixx_nlb.dns_name
+    zone_id                = aws_lb.clixx_nlb.zone_id
+    evaluate_target_health = true
+  }
+  depends_on = [aws_lb.clixx_nlb]
 }
 
-# Replace Secrets Manager with SSM Parameter Store for database credentials
+# SSM Parameter Store for database credentials
 resource "aws_ssm_parameter" "db_name" {
   name  = "/clixx/db_name"
   type  = "String"
@@ -398,14 +412,12 @@ resource "aws_ssm_parameter" "db_password" {
   name      = "/clixx/db_password"
   type      = "SecureString"
   value     = var.db_password
-  overwrite = true
 }
 
 resource "aws_ssm_parameter" "rds_endpoint" {
   name      = "/clixx/RDS_ENDPOINT"
   type      = "String"
   value     = aws_db_instance.clixx_db.address
-  overwrite = true
 
   depends_on = [aws_db_instance.clixx_db]
 }
@@ -417,9 +429,35 @@ resource "aws_ssm_parameter" "efs_id" {
 }
 
 resource "aws_ssm_parameter" "lb_dns" {
-  name  = "/clixx/lb_dns"
-  type  = "String"
-  value = aws_lb.clixx_alb.dns_name
+  name      = "/clixx/lb_dns"
+  type      = "String"
+  value     = aws_lb.clixx_nlb.dns_name
+
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-nlb-dns-parameter"
+    },
+    local.custom_tags
+  )
+  
+  depends_on = [aws_lb.clixx_nlb]
+}
+
+resource "aws_ssm_parameter" "nlb_hostname" {
+  name      = "/clixx/nlb_hostname"
+  type      = "String"
+  value     = aws_lb.clixx_nlb.dns_name
+
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-nlb-hostname-parameter"
+    },
+    local.custom_tags
+  )
+  
+  depends_on = [aws_lb.clixx_nlb]
 }
 
 resource "aws_ssm_parameter" "hosted_zone_name" {
@@ -443,14 +481,13 @@ resource "aws_ssm_parameter" "hosted_zone_id" {
 resource "aws_ssm_parameter" "wp_admin_user" {
   name  = "/clixx/wp_admin_user"
   type  = "String"
-  value = var.db_user
+  value = var.wp_admin_user
 }
 
 resource "aws_ssm_parameter" "wp_admin_password" {
   name      = "/clixx/wp_admin_password"
   type      = "SecureString"
-  value     = var.db_password
-  overwrite = true
+  value     = var.wp_admin_password
 }
 
 resource "aws_ssm_parameter" "wp_admin_email" {
@@ -459,592 +496,53 @@ resource "aws_ssm_parameter" "wp_admin_email" {
   value = var.wp_admin_email
 }
 
-# IAM Role for ECS Task Execution
-resource "aws_iam_role" "ecs_task_execution_role" {
-  name = "ecs_task_execution_role"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Action = "sts:AssumeRole",
-        Effect = "Allow",
-        Principal = {
-          Service = "ecs-tasks.amazonaws.com"
-        }
-      }
-    ]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_task_execution_role_policy" {
-  role       = aws_iam_role.ecs_task_execution_role.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-}
-
-# IAM Role for ECS Tasks
-resource "aws_iam_role" "ecs_task_role" {
-  name = "ecs_task_role"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Action = "sts:AssumeRole",
-        Effect = "Allow",
-        Principal = {
-          Service = "ecs-tasks.amazonaws.com"
-        }
-      }
-    ]
-  })
-}
-
-resource "aws_iam_role_policy" "ecs_task_policy" {
-  name = "ecs_task_policy"
-  role = aws_iam_role.ecs_task_role.id
-
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Effect = "Allow",
-        Action = [
-          "ssm:GetParameters"
-        ],
-        Resource = [
-          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/clixx/*"
-        ]
-      },
-      {
-        Effect = "Allow",
-        Action = [
-          "elasticfilesystem:ClientMount",
-          "elasticfilesystem:ClientWrite",
-          "elasticfilesystem:ClientRootAccess"
-        ],
-        Resource = aws_efs_file_system.clixx_efs.arn
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "ecs:RegisterContainerInstance",
-          "ecs:DeregisterContainerInstance",
-          "ecs:DiscoverPollEndpoint",
-          "ecs:Poll",
-          "ecs:StartTelemetrySession",
-          "ecs:UpdateContainerInstancesState",
-          "ecs:Submit*",
-          "ecs:CreateCluster",
-          "ecs:DescribeClusters",
-          "ecs:DescribeContainerInstances",
-          "ecs:ListContainerInstances"
-        ]
-        Resource = [
-          "arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.ecs_cluster_name}",
-          "arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:container-instance/*"
-        ]
-      },
-      {
-        Effect = "Allow",
-        Action = [
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents"
-        ],
-        Resource = "${aws_cloudwatch_log_group.clixx_log_group.arn}:*"
-      }
-    ]
-  })
-}
-
-# Add CloudWatch Logs permissions to the ECS Task Execution Role
-resource "aws_iam_role_policy" "ecs_task_execution_logs_policy" {
-  name = "ecs_task_execution_logs_policy"
-  role = aws_iam_role.ecs_task_execution_role.id
-
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Effect = "Allow",
-        Action = [
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents",
-          "logs:DescribeLogStreams"
-        ],
-        Resource = "arn:aws:logs:*:*:*"
-      }
-    ]
-  })
-}
-
-# IAM Policy for EC2 instance to access Secrets Manager and other AWS resources
-resource "aws_iam_policy" "clixx_deploy_policy" {
-  name        = "terraformclixx_Policy"
-  description = "Policy for Clixx application deployment"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "secretsmanager:GetSecretValue",
-          "secretsmanager:DescribeSecret",
-          "secretsmanager:ListSecrets"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "efs:DescribeFileSystems",
-          "efs:ClientMount",
-          "efs:ClientWrite",
-          "efs:DescribeMountTargets",
-          "efs:DescribeMountTargetSecurityGroups",
-          "efs:DescribeAccessPoints",
-          "efs:CreateAccessPoint",
-          "efs:DeleteAccessPoint",
-          "efs:PutBackupPolicy",
-          "ec2:DescribeInstances",
-          "ec2:DescribeAddresses",
-          "ec2:DescribeNetworkInterfaces",
-          "ec2:DescribeVolumes",
-          "ec2:DescribeSecurityGroups",
-          "ec2:DescribeSubnets",
-          "ec2:DescribeVpcAttribute",
-          "ec2:DescribeRouteTables"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "rds:DescribeDBInstances",
-          "elasticloadbalancing:DescribeLoadBalancers"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "ssm:GetParameter",
-          "ssm:GetParameters",
-          "ssm:GetParametersByPath"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "ecs:RegisterContainerInstance",
-          "ecs:DeregisterContainerInstance",
-          "ecs:DiscoverPollEndpoint",
-          "ecs:Poll",
-          "ecs:StartTelemetrySession",
-          "ecs:UpdateContainerInstancesState",
-          "ecs:Submit*",
-          "ecs:CreateCluster",
-          "ecs:DescribeClusters",
-          "ecs:ListClusters",
-          "ecs:DescribeContainerInstances",
-          "ecs:ListContainerInstances",
-          "ecs:ListServices",
-          "ecs:DescribeServices",
-          "ecs:ListTasks",
-          "ecs:DescribeTasks"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents",
-          "logs:DescribeLogStreams"
-        ]
-        Resource = "arn:aws:logs:*:*:*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "ecr:GetAuthorizationToken",
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:BatchGetImage"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "ec2:DescribeInstances",
-          "ec2:DescribeInstanceStatus",
-          "ec2:DescribeInstanceAttribute",
-          "ec2:DescribeRegions",
-          "ec2:DescribeSnapshots",
-          "ec2:DescribeTags",
-          "iam:GetInstanceProfile",
-          "iam:ListInstanceProfiles"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "sts:GetCallerIdentity",
-          "sts:AssumeRole"
-        ]
-        Resource = "*"
-      }
-    ]
-  })
-}
-
-# IAM Role for EC2 instances
-resource "aws_iam_role" "clixx_deploy_role" {
-  name = "terraform-DeployRole-clixx"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Principal = {
-          Service = "ec2.amazonaws.com"
-        }
-        Action = "sts:AssumeRole"
-      }
-    ]
-  })
-  tags = merge(
-    var.common_tags,
-    {
-      Name = "terraform-deploy-role"
-    },
-    local.custom_tags
-  )
-}
-
-# Attach policy to role
-resource "aws_iam_role_policy_attachment" "clixx_role_policy_attach" {
-  role       = aws_iam_role.clixx_deploy_role.name
-  policy_arn = aws_iam_policy.clixx_deploy_policy.arn
-}
-
-# Attach the ECS instance role policy
-resource "aws_iam_role_policy_attachment" "clixx_ecs_instance_role_policy_attach" {
-  role       = aws_iam_role.clixx_deploy_role.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"
-}
-
-# Create instance profile
-resource "aws_iam_instance_profile" "clixx_instance_profile" {
-  name = "terr-DeployProfile-rc"
-  role = aws_iam_role.clixx_deploy_role.name
-}
-
-# Load Balancer Configuration
-# Create target group for the load balancer
-resource "aws_lb_target_group" "clixx_tg" {
-  name        = "clixx-target-group"
-  port        = 80
-  protocol    = "HTTP"
-  vpc_id      = aws_vpc.main.id
-  target_type = "instance"
-
-  health_check {
-    enabled             = true
-    interval            = 30
-    path                = "/"
-    port                = "traffic-port"
-    healthy_threshold   = 2
-    unhealthy_threshold = 10
-    timeout             = 10
-    matcher             = "200-499"
-  }
-
-  deregistration_delay = 300
-
-  tags = merge(
-    var.common_tags,
-    {
-      Name = "clixx-target-group"
-    },
-    local.custom_tags
-  )
-
-  depends_on = [aws_vpc.main]
-}
-
-# Create the Application Load Balancer 
-resource "aws_lb" "clixx_alb" {
-  name                       = "clixx-alb"
-  internal                   = false
-  load_balancer_type         = "application"
-  security_groups            = [aws_security_group.alb_sg.id]
-  subnets                    = aws_subnet.public[*].id
-  enable_deletion_protection = false
-
-  tags = merge(
-    var.common_tags,
-    {
-      Name = "clixx-alb"
-    },
-    local.custom_tags
-  )
-
-  depends_on = [
-    aws_vpc.main,
-    aws_subnet.public,
-    aws_security_group.alb_sg
-  ]
-}
-
-
-# HTTP Listener - forwards traffic to the target group
-resource "aws_lb_listener" "clixx_http" {
-  load_balancer_arn = aws_lb.clixx_alb.arn
-  port              = 80
-  protocol          = "HTTP"
-
-  default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.clixx_tg.arn
-  }
-
-  depends_on = [aws_lb.clixx_alb, aws_lb_target_group.clixx_tg]
-}
-
-# HTTPS Listener - using the imported certificate ARN from acm_verification.tf
-resource "aws_lb_listener" "clixx_https" {
-  load_balancer_arn = aws_lb.clixx_alb.arn
-  port              = 443
-  protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
-  certificate_arn   = local.certificate_arn
-
-  default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.clixx_tg.arn
-  }
-
-  depends_on = [aws_lb.clixx_alb, aws_lb_target_group.clixx_tg]
-}
-
-# EC2 Launch Template Configuration
-resource "aws_launch_template" "clixx_app" {
-  name          = "clixx-launch-template"
-  description   = "Launch template for Clixx retail application"
-  image_id      = var.app_ami_id
-  instance_type = var.ec2_instance_type
-  key_name      = var.private_key_name
-
-  monitoring {
-    enabled = true
-  }
-
-  iam_instance_profile {
-    name = aws_iam_instance_profile.clixx_instance_profile.name
-  }
-
-  block_device_mappings {
-    device_name = "/dev/xvda"
-    ebs {
-      volume_size           = 30
-      volume_type           = "gp3"
-      iops                  = 3000
-      throughput            = 125
-      delete_on_termination = true
-      encrypted             = false
-    }
-  }
-  block_device_mappings {
-    device_name = "/dev/sdb"
-    ebs {
-      volume_size           = 8
-      volume_type           = "gp3"
-      iops                  = 3000
-      throughput            = 125
-      delete_on_termination = true
-      encrypted             = false
-    }
-  }
-  block_device_mappings {
-    device_name = "/dev/sdc"
-    ebs {
-      volume_size           = 8
-      volume_type           = "gp3"
-      iops                  = 3000
-      throughput            = 125
-      delete_on_termination = true
-      encrypted             = false
-    }
-  }
-  block_device_mappings {
-    device_name = "/dev/sdd"
-    ebs {
-      volume_size           = 8
-      volume_type           = "gp3"
-      iops                  = 3000
-      throughput            = 125
-      delete_on_termination = true
-      encrypted             = false
-    }
-  }
-  block_device_mappings {
-    device_name = "/dev/sde"
-    ebs {
-      volume_size           = 8
-      volume_type           = "gp3"
-      iops                  = 3000
-      throughput            = 125
-      delete_on_termination = true
-      encrypted             = false
-    }
-  }
-  block_device_mappings {
-    device_name = "/dev/sdf"
-    ebs {
-      volume_size           = 8
-      volume_type           = "gp3"
-      iops                  = 3000
-      throughput            = 125
-      delete_on_termination = true
-      encrypted             = false
-    }
-  }
-
-  # CORRECTED: This block now directly passes the cluster name to the user data script,
-  # and removes the now-redundant SSM parameter for the cluster name.
-  user_data = base64encode(templatefile("${path.module}/user_data_fixed.sh.tpl", {
-    ECS_CLUSTER_NAME                   = var.ecs_cluster_name
-    AWS_REGION                         = var.aws_region
-    MOUNT_POINT                        = "/var/www/html"
-    SSM_PARAM_DB_NAME                  = "/clixx/db_name"
-    SSM_PARAM_DB_USER                  = "/clixx/db_user"
-    SSM_PARAM_DB_PASSWORD              = "/clixx/db_password"
-    SSM_PARAM_RDS_ENDPOINT             = "/clixx/RDS_ENDPOINT"
-    SSM_PARAM_FILE_SYSTEM_ID           = "/clixx/efs_id"
-    SSM_PARAM_LB_DNS_NAME              = "/clixx/lb_dns"
-    SSM_PARAM_HOSTED_ZONE_NAME         = "/clixx/hosted_zone_name"
-    SSM_PARAM_HOSTED_ZONE_RECORD_NAME  = "/clixx/hosted_zone_record"
-    SSM_PARAM_HOSTED_ZONE_ID           = "/clixx/hosted_zone_id"
-    SSM_PARAM_WP_ADMIN_USER            = "/clixx/wp_admin_user"
-    SSM_PARAM_WP_ADMIN_PASSWORD        = "/clixx/wp_admin_password"
-    SSM_PARAM_WP_ADMIN_EMAIL           = "/clixx/wp_admin_email"
-  }))
-
-  network_interfaces {
-    associate_public_ip_address = false
-    security_groups             = [aws_security_group.ec2_sg.id]
-    delete_on_termination       = true
-  }
-
-  tags = merge(
-    var.common_tags,
-    {
-      Name = "clixx-launch-template"
-    },
-    local.custom_tags
-  )
-
-  depends_on = [
-    aws_db_instance.clixx_db,
-    aws_iam_instance_profile.clixx_instance_profile,
-    aws_lb.clixx_alb,
-    aws_efs_file_system.clixx_efs,
-    aws_efs_mount_target.clixx_mount_target,
-    aws_security_group.ec2_sg,
-    aws_ssm_parameter.db_name,
-    aws_ssm_parameter.db_user,
-    aws_ssm_parameter.db_password,
-    aws_ssm_parameter.rds_endpoint,
-    aws_ssm_parameter.efs_id,
-    aws_ssm_parameter.lb_dns,
-    aws_ssm_parameter.hosted_zone_name,
-    aws_ssm_parameter.hosted_zone_record,
-    aws_ssm_parameter.hosted_zone_id,
-    aws_ssm_parameter.wp_admin_user,
-    aws_ssm_parameter.wp_admin_password,
-    aws_ssm_parameter.wp_admin_email
-  ]
-}
-
-# Add SSM parameter for ECS cluster name if it doesn't exist
-resource "aws_ssm_parameter" "aws_ecs_cluster" {
-  name      = "/clixx/ecs_cluster_name"
+resource "aws_ssm_parameter" "target_group_arn" {
+  name      = "/clixx/target_group_arn"
   type      = "String"
-  value     = var.ecs_cluster_name
-  overwrite = false
+  value     = aws_lb_target_group.clixx_tg.arn
+
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-target-group-arn-parameter"
+    },
+    local.custom_tags
+  )
+  
+  depends_on = [aws_lb_target_group.clixx_tg]
 }
 
-# Auto Scaling Group Configuration - update name and add zone tag
-resource "aws_autoscaling_group" "clixx_asg" {
-  name                      = "clixx-asg-primary"
-  min_size                  = var.min_size
-  max_size                  = var.max_size
-  desired_capacity          = var.desired_capacity
-  health_check_grace_period = 300
-  health_check_type         = "EC2"
-  vpc_zone_identifier       = [aws_subnet.private_app[0].id]
-  target_group_arns         = [aws_lb_target_group.clixx_tg.arn]
-  default_instance_warmup   = 300
-
-  launch_template {
-    id      = aws_launch_template.clixx_app.id
-    version = "$Latest"
-  }
-  dynamic "tag" {
-    for_each = merge(
-      var.common_tags,
-      {
-        Name = "clixx-asg-primary-instance"
-        AZ   = var.availability_zones[0]
-      },
-      local.custom_tags
-    )
-    content {
-      key                 = tag.key
-      value               = tag.value
-      propagate_at_launch = true
-    }
-  }
-
-  depends_on = [
-    aws_launch_template.clixx_app,
-    aws_lb_target_group.clixx_tg,
-    aws_subnet.private_app,
-    aws_route_table_association.private_app_rta
-  ]
-
-  lifecycle {
-    ignore_changes = [desired_capacity]
-  }
-}
-
-# --- File System (EFS) Resources ---
+# EFS Configuration
 resource "aws_efs_file_system" "clixx_efs" {
-  creation_token   = "clixx-efs-deploy"
+  creation_token = "clixx-efs-deploy2" 
   performance_mode = "generalPurpose"
-  throughput_mode  = "bursting"
-  encrypted        = true
-
+  throughput_mode = "bursting"
+  encrypted       = true
+  
   lifecycle_policy {
     transition_to_ia = "AFTER_30_DAYS"
   }
-
-  tags = merge({ Name = "clixx-efs" }, local.custom_tags, var.common_tags)
+  
+  lifecycle_policy {
+    transition_to_primary_storage_class = "AFTER_1_ACCESS"
+  }
+  
+  tags = merge({
+    Name = "clixx-efs"
+  }, local.custom_tags, var.common_tags)
+  
+  depends_on = [aws_security_group.efs_sg]
 }
 
+# EFS access point for WordPress
 resource "aws_efs_access_point" "clixx_access_point" {
   file_system_id = aws_efs_file_system.clixx_efs.id
-
+  
   posix_user {
     gid = 48
     uid = 48
   }
-
+  
   root_directory {
     path = "/var/www/html"
     creation_info {
@@ -1053,21 +551,74 @@ resource "aws_efs_access_point" "clixx_access_point" {
       permissions = "755"
     }
   }
-
-  tags = merge({ Name = "clixx-efs-access-point" }, local.custom_tags, var.common_tags)
+  
+  tags = merge({
+    Name = "clixx-efs-access-point"
+  }, local.custom_tags, var.common_tags)
 }
 
+# EFS mount targets
 resource "aws_efs_mount_target" "clixx_mount_target" {
-  count = length(aws_subnet.private_app)
-
+  for_each = {
+    for i, subnet in aws_subnet.private_app : i => subnet
+    if i < length(var.availability_zones)
+  }
+  
   file_system_id  = aws_efs_file_system.clixx_efs.id
-  subnet_id       = aws_subnet.private_app[count.index].id
+  subnet_id       = each.value.id
   security_groups = [aws_security_group.efs_sg.id]
 
   depends_on = [
     aws_subnet.private_app,
     aws_security_group.efs_sg,
     aws_efs_file_system.clixx_efs,
-    aws_route_table_association.private_app_rta
+    aws_route_table_association.private_app_rta,
+    aws_vpc.main,
+    aws_internet_gateway.igw,
+    aws_nat_gateway.nat_gw
   ]
+}
+
+# SSM Parameters for network configuration
+resource "aws_ssm_parameter" "private_subnet_id" {
+  name      = "/clixx/private_subnet_id"
+  type      = "String"
+  value     = aws_subnet.private_app[0].id
+  
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-private-subnet-id-parameter"
+    },
+    local.custom_tags
+  )
+}
+
+resource "aws_ssm_parameter" "ecs_security_group_id" {
+  name      = "/clixx/ecs_security_group_id"
+  type      = "String"
+  value     = aws_security_group.ec2_sg.id
+  
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-ecs-sg-id-parameter"
+    },
+    local.custom_tags
+  )
+}
+
+# Add missing SSM parameter for ECR repository URL
+resource "aws_ssm_parameter" "ecr_repository_url" {
+  name      = "/clixx/ecr_repository_url"
+  type      = "String"
+  value     = var.ecr_repository_url
+  
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-ecr-repository-url-parameter"
+    },
+    local.custom_tags
+  )
 }

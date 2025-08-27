@@ -39,7 +39,7 @@ output "private_java_db_subnet_ids" {
 # Security Group Outputs
 output "alb_security_group_id" {
   description = "The ID of the ALB security group"
-  value       = aws_security_group.alb_sg.id
+  value       = aws_security_group.ec2_sg.id  # Reference existing security group instead
 }
 
 output "ec2_security_group_id" {
@@ -143,24 +143,24 @@ output "efs_access_point_id" {
 
 # IAM Outputs
 output "instance_profile_name" {
-  description = "Name of the instance profile for EC2 instances"
-  value       = aws_iam_instance_profile.clixx_instance_profile.name
+  description = "Name of the IAM instance profile for EC2 instances"
+  value       = aws_iam_instance_profile.ecs_instance_profile.name
 }
 
-# Load Balancer Outputs
-output "alb_id" {
-  description = "The ID of the Application Load Balancer"
-  value       = aws_lb.clixx_alb.id
+# Load Balancer Outputs - change from ALB to NLB references
+output "nlb_id" {
+  description = "The ID of the Load Balancer"
+  value       = aws_lb.clixx_nlb.id  # Changed from clixx_alb to clixx_nlb
 }
 
-output "alb_arn" {
-  description = "The ARN of the Application Load Balancer"
-  value       = aws_lb.clixx_alb.arn
+output "nlb_arn" {
+  description = "The ARN of the Load Balancer"
+  value       = aws_lb.clixx_nlb.arn  # Changed from clixx_alb to clixx_nlb
 }
 
-output "alb_dns_name" {
-  description = "The DNS name of the Application Load Balancer"
-  value       = aws_lb.clixx_alb.dns_name
+output "nlb_dns_name" {
+  description = "The DNS name of the Load Balancer"
+  value       = aws_lb.clixx_nlb.dns_name  # Changed from clixx_alb to clixx_nlb
 }
 
 output "target_group_arn" {
@@ -186,7 +186,7 @@ output "route53_record_fqdn" {
 
 output "site_url" {
   description = "The public URL for the website"
-  value       = var.create_dns_record ? "https://${var.new_record}.${var.domain_name}" : "http://${aws_lb.clixx_alb.dns_name}"
+  value       = var.create_dns_record ? "https://${var.new_record}.${var.domain_name}" : "http://${aws_lb.clixx_nlb.dns_name}"
 }
 
 # Add this output for availability zones
@@ -195,10 +195,73 @@ output "availability_zones_used" {
   value       = var.availability_zones
 }
 
-# Connect via bastion
-output "connect_private_via_bastion" {
-  description = "Command template to connect to private instances through the bastion"
-  value       = "ssh -i ec2-user@${aws_instance.bastion.public_dns} ec2-user@PRIVATE_INSTANCE_IP"
+# Connect to ECS instances using SSM Session Manager
+output "connect_to_ecs_instance_command" {
+  description = "Command to find an ECS instance ID and connect using SSM Session Manager."
+  value       = "aws ecs list-container-instances --cluster clixx-cluster-rc --query 'containerInstanceArns[0]' --output text | xargs -I {} aws ecs describe-container-instances --cluster clixx-cluster-rc --container-instances {} --query 'containerInstances[0].ec2InstanceId' --output text | xargs -I {} aws ssm start-session --target {}"
+}
+
+# Added Session Manager Console Instructions
+output "session_manager_console_instructions" {
+  description = "How to connect to EC2 instances using AWS Console Session Manager"
+  value       = <<-EOT
+    To connect to your EC2 instances via Session Manager in the AWS Console:
+    1. Go to AWS Systems Manager in the AWS Console
+    2. Click on 'Session Manager' in the left navigation pane
+    3. Click 'Start session'
+    4. Select an instance with name starting with 'clixx-ecs-instance'
+    5. Click 'Start session'
+    
+    To verify ECS service status once connected:
+    - Run 'sudo systemctl status ecs' to check ECS agent status
+    - Run 'docker ps' to list running containers
+    - Run 'cat /var/log/ecs/ecs-agent.log' to check ECS agent logs
+    - Run 'cat /var/log/amazon/ssm/amazon-ssm-agent.log' to check SSM agent logs
+    
+    To check WordPress and database configuration:
+    - Run 'cat /var/www/html/wp-config.php' to view WordPress configuration
+    - Run 'mysql -h $(aws ssm get-parameter --name "/clixx/RDS_ENDPOINT" --query Parameter.Value --output text) -u <db_user> -p' to connect to MySQL
+  EOT
+}
+
+# Added ECR Image Push Troubleshooting
+output "ecr_image_troubleshooting" {
+  description = "Commands to check ECR image status and troubleshoot issues"
+  value       = <<-EOT
+    To check and troubleshoot ECR image issues:
+    1. Check if the image exists:
+       aws ecr describe-images --repository-name clixx-repository2
+       
+    2. Manually push an image if needed (after connecting via Session Manager):
+       aws ecr get-login-password | docker login --username AWS --password-stdin $(aws ecr describe-repositories --query 'repositories[?repositoryName==`clixx-repository2`].repositoryUri' --output text)
+       docker build -t clixx-app /var/www/html
+       docker tag clixx-app $(aws ecr describe-repositories --query 'repositories[?repositoryName==`clixx-repository2`].repositoryUri' --output text):clixx-img-1.0
+       docker push $(aws ecr describe-repositories --query 'repositories[?repositoryName==`clixx-repository2`].repositoryUri' --output text):clixx-img-1.0
+       
+    3. Restart the ECS service:
+       aws ecs update-service --cluster clixx-cluster-rc --service clixx-app-service --force-new-deployment
+  EOT
+}
+
+# Added instructions for database connectivity verification
+output "database_connectivity_verification" {
+  description = "How to verify database connectivity from EC2 instances"
+  value       = <<-EOT
+    To verify database connectivity from EC2 instances:
+    1. Connect to an instance using Session Manager
+    2. Get the RDS endpoint:
+       DB_HOST=$(aws ssm get-parameter --name "/clixx/RDS_ENDPOINT" --query "Parameter.Value" --output text)
+    3. Test connectivity:
+       nc -zv $DB_HOST 3306
+    4. Test MySQL login (replace your-password):
+       mysql -h $DB_HOST -u ${var.db_user} -p'your-password' -e "SHOW DATABASES;"
+       
+    If connection fails, check:
+    - RDS security group (${aws_security_group.rds_sg.id}) allows traffic from EC2 security group (${aws_security_group.ec2_sg.id})
+    - EC2 instance is in the correct VPC and subnet
+    - Database credentials are correct
+  EOT
+  sensitive = true
 }
 
 # Add networking specific outputs
@@ -227,12 +290,8 @@ output "high_availability_status" {
   description = "High availability configuration status"
   value = {
     multi_az_rds      = aws_db_instance.clixx_db.multi_az
-    primary_asg       = aws_autoscaling_group.clixx_asg.name
+    primary_asg       = aws_autoscaling_group.ecs_asg.name  # Reference ECS ASG
     primary_asg_subnet = aws_subnet.private_app[0].id
-    secondary_asg     = aws_autoscaling_group.clixx_asg_secondary.name
-    secondary_asg_subnet = aws_subnet.private_app[1].id
-    nat_gateways      = length(aws_nat_gateway.nat_gw)
-    efs_mount_targets = length(aws_efs_mount_target.clixx_mount_target)
     azs_used          = var.availability_zones
   }
 }
@@ -280,12 +339,12 @@ output "application_deployment_azs" {
 # Primary ASG outputs 
 output "primary_asg_name" {
   description = "Name of the primary auto scaling group"
-  value       = aws_autoscaling_group.clixx_asg.name
+  value       = aws_autoscaling_group.ecs_asg.name  # Reference ECS ASG
 }
 
 output "primary_asg_arn" {
   description = "ARN of the primary auto scaling group"
-  value       = aws_autoscaling_group.clixx_asg.arn
+  value       = aws_autoscaling_group.ecs_asg.arn  # Reference ECS ASG
 }
 
 output "primary_asg_az" {
@@ -302,11 +361,27 @@ output "certificate_domain_name" {
 # Website URL
 output "website_url" {
   description = "URL to access the website"
-  value       = var.create_dns_record ? "https://${var.hosted_zone_record_name}" : "https://${aws_lb.clixx_alb.dns_name}"
+  value       = var.create_dns_record ? "https://${var.hosted_zone_record_name}" : "https://${aws_lb.clixx_nlb.dns_name}"
 }
 
 # Health check URL
-output "alb_health_check_path" {
-  description = "Path used for ALB health checks"
+output "nlb_health_check_path" {
+  description = "Path used for NLB health checks"
   value       = aws_lb_target_group.clixx_tg.health_check[0].path
+}
+
+# Ensure ECR resources are included in outputs
+output "ecr_repository_url" {
+  description = "URL of the ECR repository"
+  value       = data.aws_ecr_repository.clixx_repo.repository_url
+}
+
+output "ecs_cluster_arn" {
+  description = "ARN of the ECS cluster"
+  value       = aws_ecs_cluster.clixx_cluster.arn
+}
+
+output "ecs_task_definition_arn" {
+  description = "ARN of the ECS task definition"
+  value       = aws_ecs_task_definition.clixx_task_definition.arn
 }

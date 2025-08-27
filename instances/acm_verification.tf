@@ -9,7 +9,6 @@ data "aws_acm_certificate" "clixx_cert" {
 
 # Use local variable to determine which certificate ARN to use
 locals {
-  # Use the data source certificate if found, otherwise fall back to the variable
   certificate_arn = data.aws_acm_certificate.clixx_cert.arn != "" ? data.aws_acm_certificate.clixx_cert.arn : var.certificate_arn
 }
 

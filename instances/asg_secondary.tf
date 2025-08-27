@@ -4,7 +4,7 @@
 resource "aws_launch_template" "clixx_app_secondary" {
   name          = "clixx-launch-template-secondary"
   description   = "Launch template for Clixx retail application in secondary AZ"
-  image_id      = var.app_ami_id
+  image_id      = var.ec2_ami != "" ? var.ec2_ami : data.aws_ami.ecs_optimized.id
   instance_type = var.ec2_instance_type
   key_name      = var.private_key_name
 
@@ -13,7 +13,7 @@ resource "aws_launch_template" "clixx_app_secondary" {
   }
 
   iam_instance_profile {
-    name = aws_iam_instance_profile.clixx_instance_profile.name
+    name = aws_iam_instance_profile.ecs_instance_profile.name
   }
   
   block_device_mappings {
@@ -88,12 +88,14 @@ resource "aws_launch_template" "clixx_app_secondary" {
     }
   }
 
-  # CORRECTED: This block now also directly passes the cluster name to the user data script,
-  # and removes the now-redundant SSM parameter for the cluster name.
-  user_data = base64encode(templatefile("${path.module}/user_data_fixed.sh.tpl", {
-    ECS_CLUSTER_NAME                   = var.ecs_cluster_name
+  # User data 
+  user_data = base64encode(templatefile("${path.module}/user_data.sh.tpl", {
+    ECS_CLUSTER_NAME                   = "clixx-cluster-rc" # Use the hardcoded name to match ecs.tf
     AWS_REGION                         = var.aws_region
     MOUNT_POINT                        = "/var/www/html"
+    DB_NAME                            = var.db_name
+    DB_USER                            = var.db_user
+    DB_PASSWORD                        = var.db_password
     SSM_PARAM_DB_NAME                  = "/clixx/db_name"
     SSM_PARAM_DB_USER                  = "/clixx/db_user"
     SSM_PARAM_DB_PASSWORD              = "/clixx/db_password"
@@ -106,6 +108,7 @@ resource "aws_launch_template" "clixx_app_secondary" {
     SSM_PARAM_WP_ADMIN_USER            = "/clixx/wp_admin_user"
     SSM_PARAM_WP_ADMIN_PASSWORD        = "/clixx/wp_admin_password"
     SSM_PARAM_WP_ADMIN_EMAIL           = "/clixx/wp_admin_email"
+    SSM_PARAM_ECR_REPOSITORY_URL       = "/clixx/ecr_repository_url"
   }))
 
   network_interfaces {
@@ -125,8 +128,8 @@ resource "aws_launch_template" "clixx_app_secondary" {
 
   depends_on = [
     aws_db_instance.clixx_db,
-    aws_iam_instance_profile.clixx_instance_profile,
-    aws_lb.clixx_alb,
+    aws_iam_instance_profile.ecs_instance_profile,
+    aws_lb.clixx_nlb,
     aws_efs_file_system.clixx_efs,
     aws_efs_mount_target.clixx_mount_target,
     aws_security_group.ec2_sg,
@@ -202,7 +205,7 @@ output "asg_ha_status" {
   description = "High availability status for autoscaling groups"
   value = {
     primary_az         = var.availability_zones[0]
-    primary_asg_name   = aws_autoscaling_group.clixx_asg.name
+    primary_asg_name   = aws_autoscaling_group.ecs_asg.name
     primary_subnet     = aws_subnet.private_app[0].id
     secondary_az       = var.availability_zones[1]
     secondary_asg_name = aws_autoscaling_group.clixx_asg_secondary.name
