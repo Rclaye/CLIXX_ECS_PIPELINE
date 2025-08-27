@@ -1,23 +1,14 @@
 #!/bin/bash
-set -e
+set -ex
 
-# CliXX Retail Application ECS instance bootstrap
-echo "Starting CliXX ECS instance configuration..."
+# --- Install dependencies ---
+yum install -y jq aws-cli htop amazon-efs-utils
 
-# --- Config variables passed from Terraform ---
-yum install -y jq aws-cli htop
-
-# Get cluster name from terraform variables
-ECS_CLUSTER_NAME="${ECS_CLUSTER_NAME}"
-echo "ECS Cluster Name set to: $ECS_CLUSTER_NAME"
-
-# CRITICAL: Configure ECS agent by directly editing the ECS config file
-echo "Configuring ECS agent with cluster: $ECS_CLUSTER_NAME"
-mkdir -p /etc/ecs/
-
-# Create ECS config file with consistent cluster name to match ecs.tf
-cat > /etc/ecs/ecs.config << EOF
-ECS_CLUSTER=clixx-cluster-rc
+# --- Configure ECS Agent ---
+mkdir -p /etc/ecs
+# Use the cluster name passed from Terraform
+cat > /etc/ecs/ecs.config <<EOF
+ECS_CLUSTER=${ECS_CLUSTER_NAME}
 ECS_ENGINE_TASK_CLEANUP_WAIT_DURATION=1h
 ECS_IMAGE_PULL_BEHAVIOR=prefer-cached
 ECS_DISABLE_IMAGE_CLEANUP=true
@@ -26,23 +17,32 @@ ECS_UPDATES_ENABLED=true
 AWS_DEFAULT_REGION=${AWS_REGION}
 EOF
 
-# Enable ECS agent
-sudo systemctl enable ecs
+# --- Mount EFS for WordPress ---
+# Get the EFS File System ID from the SSM Parameter passed by Terraform
+EFS_ID=$(aws ssm get-parameter --name "${SSM_PARAM_FILE_SYSTEM_ID}" --query "Parameter.Value" --output text --region ${AWS_REGION})
 
-# Make sure Apache is stopped to avoid port conflicts with container
+# Create the mount point directory
+mkdir -p ${MOUNT_POINT}
+
+# Add EFS to fstab to mount on boot
+echo "$EFS_ID:/ ${MOUNT_POINT} efs _netdev,tls 0 0" >> /etc/fstab
+
+# Mount the file system now
+mount -a -t efs defaults
+
+# Grant write permissions to the apache user group (WP containers often run as user `apache`)
+chown -R apache:apache ${MOUNT_POINT}
+chmod -R 775 ${MOUNT_POINT}
+
+echo "EFS volume $EFS_ID mounted to ${MOUNT_POINT}"
+
+# --- Start Services ---
+# Stop httpd to prevent port conflicts with containers
 systemctl stop httpd 2>/dev/null || true
 systemctl disable httpd 2>/dev/null || true
 
-# Debug: Print current AWS identity and cluster configuration
-echo "Running as identity:"
-aws sts get-caller-identity --region ${AWS_REGION}
-
-echo "ECS configuration file contents:"
-cat /etc/ecs/ecs.config
-
-# Ensure Docker is running (should already be on ECS-optimized AMI)
-sudo systemctl enable docker
-sudo systemctl start docker
-sudo usermod -aG docker ec2-user || true
+# Enable and start Docker and ECS services
+systemctl enable --now docker
+systemctl enable --now ecs
 
 echo "ECS instance configuration complete at $(date)"

@@ -2,11 +2,11 @@
 # Main.tf file for deploying security groups, RDS instances, and other resources.
 locals {
   custom_tags = {
-    owner       = "richard.claye@gmail.com"
-    Stackteam   = "StackCloud13"
-    CreatedBy   = "Terraform"
+    owner     = "richard.claye@gmail.com"
+    Stackteam = "StackCloud13"
+    CreatedBy = "Terraform"
   }
-  
+
   # Get all private subnet IDs for use in resources
   all_private_subnets = concat(
     aws_subnet.private_app[*].id,
@@ -19,6 +19,9 @@ locals {
   # Timestamp for snapshot naming to ensure uniqueness
   timestamp = formatdate("YYYYMMDDhhmmss", timestamp())
 }
+
+# Data source to get the current AWS account ID.
+data "aws_caller_identity" "current" {}
 
 # Security group for the Bastion Host
 resource "aws_security_group" "bastion_sg" {
@@ -102,7 +105,7 @@ resource "aws_security_group" "efs_sg" {
     security_groups = [aws_security_group.ec2_sg.id]
     description     = "NFS access from EC2 SG"
   }
-  
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -128,7 +131,7 @@ resource "aws_security_group" "rds_sg" {
     security_groups = [aws_security_group.ec2_sg.id]
     description     = "MySQL access from EC2 SG"
   }
-  
+
   ingress {
     from_port   = 3306
     to_port     = 3306
@@ -162,7 +165,7 @@ resource "aws_security_group" "oracle_sg" {
     security_groups = [aws_security_group.ec2_sg.id]
     description     = "Oracle access from EC2 SG"
   }
-  
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -216,7 +219,7 @@ resource "aws_db_parameter_group" "mysql80" {
   name        = "clixx-mysql80"
   family      = "mysql8.0"
   description = "Custom parameter group for MySQL 8.0"
-  
+
   tags = merge(
     var.common_tags,
     {
@@ -230,7 +233,7 @@ resource "aws_db_parameter_group" "mysql80" {
 resource "aws_db_snapshot_copy" "clixx_snapshot_copy" {
   source_db_snapshot_identifier = var.db_snapshot_identifier
   target_db_snapshot_identifier = "clixx-snapshot-copy-${local.timestamp}"
-  
+
   tags = merge(
     var.common_tags,
     {
@@ -249,20 +252,20 @@ resource "aws_db_instance" "clixx_db" {
   snapshot_identifier    = aws_db_snapshot_copy.clixx_snapshot_copy.id
   vpc_security_group_ids = [aws_security_group.rds_sg.id]
   db_subnet_group_name   = aws_db_subnet_group.clixx_db_subnet_group.name
-  multi_az               = true  
+  multi_az               = true
   publicly_accessible    = false
-  skip_final_snapshot    = true  
+  skip_final_snapshot    = true
   storage_encrypted      = true
-  apply_immediately      = true  
+  apply_immediately      = true
 
   auto_minor_version_upgrade = false
-  
+
   backup_retention_period = 0
   backup_window           = null
   maintenance_window      = "Mon:00:00-Mon:03:00"
-  
+
   parameter_group_name = aws_db_parameter_group.mysql80.name
-  
+
   tags = merge(
     var.common_tags,
     {
@@ -295,10 +298,10 @@ data "aws_route53_zone" "clixx_zone" {
 
 # Network Load Balancer (NLB) Configuration
 resource "aws_lb" "clixx_nlb" {
-  name               = "clixx-nlb"
-  internal           = false
-  load_balancer_type = "network"
-  subnets            = aws_subnet.public[*].id
+  name                             = "clixx-nlb"
+  internal                         = false
+  load_balancer_type               = "network"
+  subnets                          = aws_subnet.public[*].id
   enable_cross_zone_load_balancing = true
 
   tags = merge(
@@ -315,11 +318,13 @@ resource "aws_lb" "clixx_nlb" {
 # Target group for NLB
 resource "aws_lb_target_group" "clixx_tg" {
   name        = "clixx-target-group"
-  # --- FIX: Changed port to 80 to match the container hostPort ---
   port        = 80
   protocol    = "TCP"
   vpc_id      = aws_vpc.main.id
   target_type = "instance"
+  
+  # MODIFICATION: Added deregistration_delay to speed up destroy operations.
+  deregistration_delay = 60
 
   health_check {
     enabled             = true
@@ -409,15 +414,15 @@ resource "aws_ssm_parameter" "db_user" {
 }
 
 resource "aws_ssm_parameter" "db_password" {
-  name      = "/clixx/db_password"
-  type      = "SecureString"
-  value     = var.db_password
+  name  = "/clixx/db_password"
+  type  = "SecureString"
+  value = var.db_password
 }
 
 resource "aws_ssm_parameter" "rds_endpoint" {
-  name      = "/clixx/RDS_ENDPOINT"
-  type      = "String"
-  value     = aws_db_instance.clixx_db.address
+  name  = "/clixx/RDS_ENDPOINT"
+  type  = "String"
+  value = aws_db_instance.clixx_db.address
 
   depends_on = [aws_db_instance.clixx_db]
 }
@@ -429,9 +434,9 @@ resource "aws_ssm_parameter" "efs_id" {
 }
 
 resource "aws_ssm_parameter" "lb_dns" {
-  name      = "/clixx/lb_dns"
-  type      = "String"
-  value     = aws_lb.clixx_nlb.dns_name
+  name  = "/clixx/lb_dns"
+  type  = "String"
+  value = aws_lb.clixx_nlb.dns_name
 
   tags = merge(
     var.common_tags,
@@ -440,14 +445,14 @@ resource "aws_ssm_parameter" "lb_dns" {
     },
     local.custom_tags
   )
-  
+
   depends_on = [aws_lb.clixx_nlb]
 }
 
 resource "aws_ssm_parameter" "nlb_hostname" {
-  name      = "/clixx/nlb_hostname"
-  type      = "String"
-  value     = aws_lb.clixx_nlb.dns_name
+  name  = "/clixx/nlb_hostname"
+  type  = "String"
+  value = aws_lb.clixx_nlb.dns_name
 
   tags = merge(
     var.common_tags,
@@ -456,7 +461,7 @@ resource "aws_ssm_parameter" "nlb_hostname" {
     },
     local.custom_tags
   )
-  
+
   depends_on = [aws_lb.clixx_nlb]
 }
 
@@ -485,9 +490,9 @@ resource "aws_ssm_parameter" "wp_admin_user" {
 }
 
 resource "aws_ssm_parameter" "wp_admin_password" {
-  name      = "/clixx/wp_admin_password"
-  type      = "SecureString"
-  value     = var.wp_admin_password
+  name  = "/clixx/wp_admin_password"
+  type  = "SecureString"
+  value = var.wp_admin_password
 }
 
 resource "aws_ssm_parameter" "wp_admin_email" {
@@ -497,9 +502,9 @@ resource "aws_ssm_parameter" "wp_admin_email" {
 }
 
 resource "aws_ssm_parameter" "target_group_arn" {
-  name      = "/clixx/target_group_arn"
-  type      = "String"
-  value     = aws_lb_target_group.clixx_tg.arn
+  name  = "/clixx/target_group_arn"
+  type  = "String"
+  value = aws_lb_target_group.clixx_tg.arn
 
   tags = merge(
     var.common_tags,
@@ -508,41 +513,41 @@ resource "aws_ssm_parameter" "target_group_arn" {
     },
     local.custom_tags
   )
-  
+
   depends_on = [aws_lb_target_group.clixx_tg]
 }
 
 # EFS Configuration
 resource "aws_efs_file_system" "clixx_efs" {
-  creation_token = "clixx-efs-deploy2" 
+  creation_token   = "clixx-efs-deploy2"
   performance_mode = "generalPurpose"
-  throughput_mode = "bursting"
-  encrypted       = true
-  
+  throughput_mode  = "bursting"
+  encrypted        = true
+
   lifecycle_policy {
     transition_to_ia = "AFTER_30_DAYS"
   }
-  
+
   lifecycle_policy {
     transition_to_primary_storage_class = "AFTER_1_ACCESS"
   }
-  
+
   tags = merge({
     Name = "clixx-efs"
   }, local.custom_tags, var.common_tags)
-  
+
   depends_on = [aws_security_group.efs_sg]
 }
 
 # EFS access point for WordPress
 resource "aws_efs_access_point" "clixx_access_point" {
   file_system_id = aws_efs_file_system.clixx_efs.id
-  
+
   posix_user {
     gid = 48
     uid = 48
   }
-  
+
   root_directory {
     path = "/var/www/html"
     creation_info {
@@ -551,7 +556,7 @@ resource "aws_efs_access_point" "clixx_access_point" {
       permissions = "755"
     }
   }
-  
+
   tags = merge({
     Name = "clixx-efs-access-point"
   }, local.custom_tags, var.common_tags)
@@ -563,7 +568,7 @@ resource "aws_efs_mount_target" "clixx_mount_target" {
     for i, subnet in aws_subnet.private_app : i => subnet
     if i < length(var.availability_zones)
   }
-  
+
   file_system_id  = aws_efs_file_system.clixx_efs.id
   subnet_id       = each.value.id
   security_groups = [aws_security_group.efs_sg.id]
@@ -581,10 +586,10 @@ resource "aws_efs_mount_target" "clixx_mount_target" {
 
 # SSM Parameters for network configuration
 resource "aws_ssm_parameter" "private_subnet_id" {
-  name      = "/clixx/private_subnet_id"
-  type      = "String"
-  value     = aws_subnet.private_app[0].id
-  
+  name  = "/clixx/private_subnet_id"
+  type  = "String"
+  value = aws_subnet.private_app[0].id
+
   tags = merge(
     var.common_tags,
     {
@@ -595,10 +600,10 @@ resource "aws_ssm_parameter" "private_subnet_id" {
 }
 
 resource "aws_ssm_parameter" "ecs_security_group_id" {
-  name      = "/clixx/ecs_security_group_id"
-  type      = "String"
-  value     = aws_security_group.ec2_sg.id
-  
+  name  = "/clixx/ecs_security_group_id"
+  type  = "String"
+  value = aws_security_group.ec2_sg.id
+
   tags = merge(
     var.common_tags,
     {
@@ -610,10 +615,10 @@ resource "aws_ssm_parameter" "ecs_security_group_id" {
 
 # Add missing SSM parameter for ECR repository URL
 resource "aws_ssm_parameter" "ecr_repository_url" {
-  name      = "/clixx/ecr_repository_url"
-  type      = "String"
-  value     = var.ecr_repository_url
-  
+  name  = "/clixx/ecr_repository_url"
+  type  = "String"
+  value = var.ecr_repository_url
+
   tags = merge(
     var.common_tags,
     {
