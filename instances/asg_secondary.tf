@@ -4,7 +4,8 @@
 resource "aws_launch_template" "clixx_app_secondary" {
   name          = "clixx-launch-template-secondary"
   description   = "Launch template for Clixx retail application in secondary AZ"
-  image_id      = var.ec2_ami != "" ? var.ec2_ami : data.aws_ami.ecs_optimized.id
+  # Use app_ami_id if provided, then fall back to ec2_ami, then finally use the ECS-optimized AMI
+  image_id      = var.app_ami_id != "" ? var.app_ami_id : (var.ec2_ami != "" ? var.ec2_ami : data.aws_ami.ecs_optimized.id)
   instance_type = var.ec2_instance_type
   key_name      = var.private_key_name
 

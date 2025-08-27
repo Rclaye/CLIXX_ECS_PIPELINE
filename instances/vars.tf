@@ -78,6 +78,13 @@ variable "private_java_db_subnet_cidrs" {
   ]
 }
 
+# Application AMI variables
+variable "app_ami_id" {
+  description = "AMI ID built by Packer for the application"
+  type        = string
+  default     = "" # Default is empty, will be provided by Jenkins pipeline
+}
+
 # Bastion Configuration Variables
 variable "bastion_instance_type" {
   description = "EC2 instance type for the bastion host"

@@ -202,7 +202,8 @@ data "aws_ami" "ecs_optimized" {
 # Launch Template for ECS Instances - enhanced with comprehensive configuration
 resource "aws_launch_template" "ecs_launch_template" {
   name_prefix   = "clixx-ecs-launch-template"
-  image_id      = data.aws_ami.ecs_optimized.id
+  # Use the Packer-built AMI if provided, otherwise fall back to the ECS-optimized AMI
+  image_id      = var.app_ami_id != "" ? var.app_ami_id : data.aws_ami.ecs_optimized.id
   instance_type = "c4.large"
   key_name      = var.private_key_name # Adding key name for SSH access
 
