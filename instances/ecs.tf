@@ -252,7 +252,7 @@ resource "aws_launch_template" "ecs_launch_template" {
 # Auto Scaling Group for ECS
 resource "aws_autoscaling_group" "ecs_asg" {
   name = "clixx-ecs-asg"
-  # MODIFICATION: This ASG now spans all private app subnets for high availability.
+  # This ASG now spans all private app subnets for high availability.
   vpc_zone_identifier       = aws_subnet.private_app[*].id
   target_group_arns         = [aws_lb_target_group.clixx_tg.arn]
   health_check_type         = "ELB"
@@ -541,8 +541,13 @@ resource "aws_ecs_service" "clixx_app_service" {
     aws_ecs_cluster_capacity_providers.clixx_cluster_capacity_providers
   ]
 
+  # MODIFICATION: Add desired_count to ignore_changes. This allows our Jenkins
+  # pre-destroy script to set the count to 0 without Terraform interfering.
   lifecycle {
-    ignore_changes = [capacity_provider_strategy]
+    ignore_changes = [
+      capacity_provider_strategy,
+      desired_count
+    ]
   }
 
   tags = {

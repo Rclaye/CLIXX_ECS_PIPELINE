@@ -1,5 +1,5 @@
 #!/bin/bash
-set -ex
+set -e
 
 # --- Install dependencies ---
 yum install -y jq aws-cli htop amazon-efs-utils
