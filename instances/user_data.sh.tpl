@@ -34,6 +34,15 @@ mount -a -t efs defaults
 chown -R apache:apache ${MOUNT_POINT}
 chmod -R 775 ${MOUNT_POINT}
 
+# Ensure WordPress can write to the mounted directory
+chown -R apache:apache ${MOUNT_POINT}
+chmod -R 775 ${MOUNT_POINT}
+
+# Add this to debug EFS mounting
+echo "DEBUG: EFS mount status at $(date)" >> /var/log/ecs/efs-debug.log
+df -h | grep efs >> /var/log/ecs/efs-debug.log
+ls -la ${MOUNT_POINT} >> /var/log/ecs/efs-debug.log
+
 echo "EFS volume $EFS_ID mounted to ${MOUNT_POINT}"
 
 # --- Start Services ---

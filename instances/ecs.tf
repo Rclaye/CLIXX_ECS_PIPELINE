@@ -443,28 +443,44 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
   task_role_arn            = aws_iam_role.ecs_task_role.arn
 
+  # Add volume definition to connect the host's EFS mount to containers
+  volume {
+    name      = "wordpress-data"
+    host_path = "/var/www/html"
+  }
+
   container_definitions = jsonencode([
     {
       name      = "clixx-container"
       image     = "${data.aws_ecr_repository.clixx_repo.repository_url}:clixx-img-1.0"
       essential = true
 
+      # Add mount points to make the EFS volume accessible inside the container
+      mountPoints = [
+        {
+          sourceVolume  = "wordpress-data",
+          containerPath = "/var/www/html",
+          readOnly      = false
+        }
+      ],
+
+      # Update environment variables with WordPress-specific variables
       environment = [
         {
-          name  = "DB_NAME"
-          value = var.db_name
+          name  = "WORDPRESS_DB_HOST"
+          value = aws_db_instance.clixx_db.address
         },
         {
-          name  = "DB_USER"
+          name  = "WORDPRESS_DB_USER"
           value = var.db_user
         },
         {
-          name  = "DB_PASSWORD"
+          name  = "WORDPRESS_DB_PASSWORD"
           value = var.db_password
         },
         {
-          name  = "DB_HOST"
-          value = aws_db_instance.clixx_db.address
+          name  = "WORDPRESS_DB_NAME"
+          value = var.db_name
         }
       ],
 
@@ -527,8 +543,10 @@ resource "aws_ecs_service" "clixx_app_service" {
   deployment_maximum_percent         = 200
   deployment_minimum_healthy_percent = 50
 
-  timeouts {
-    delete = "30m"
+  network_configuration {
+    assign_public_ip = false
+    security_groups  = [aws_security_group.ec2_sg.id]
+    subnets          = aws_subnet.private_app[*].id
   }
 
   depends_on = [

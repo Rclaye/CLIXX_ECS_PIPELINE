@@ -181,22 +181,6 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                     echo "Proceeding with Terraform Destroy."
                     withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                         try {
-                            // MODIFICATION: Add this block to scale down the ECS service before destroying.
-                            // This is the "evacuation" step that prevents the timeout error.
-                            sh """
-                                set -ex
-                                CLUSTER_NAME="clixx-cluster-rc"
-                                SERVICE_NAME="clixx-app-service"
-
-                                echo "Scaling down ECS service \${SERVICE_NAME} to 0 tasks..."
-                                aws ecs update-service --cluster \${CLUSTER_NAME} --service \${SERVICE_NAME} --desired-count 0
-
-                                echo "Waiting for service to stabilize at 0 tasks..."
-                                aws ecs wait services-stable --cluster \${CLUSTER_NAME} --service \${SERVICE_NAME}
-
-                                echo "Service has stabilized. Proceeding with destroy."
-                            """
-
                             sh """
                                 set -e
                                 cd ${TERRAFORM_DIR}
