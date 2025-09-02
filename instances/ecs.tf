@@ -543,12 +543,6 @@ resource "aws_ecs_service" "clixx_app_service" {
   deployment_maximum_percent         = 200
   deployment_minimum_healthy_percent = 50
 
-  network_configuration {
-    assign_public_ip = false
-    security_groups  = [aws_security_group.ec2_sg.id]
-    subnets          = aws_subnet.private_app[*].id
-  }
-
   depends_on = [
     aws_ecs_task_definition.clixx_task_definition,
     aws_lb_target_group.clixx_tg,
