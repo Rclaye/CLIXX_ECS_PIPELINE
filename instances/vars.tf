@@ -273,29 +273,23 @@ variable "wp_admin_email" {
   sensitive   = true
 }
 
-# # Cross-account access variables
-# variable "target_account_id" {
-#   description = "The AWS Account ID to assume the role into"
-#   type        = string
-# }
-
-# variable "target_role_name" {
-#   description = "Name of the IAM role to assume in the target account"
-#   type        = string
-#   default     = "Engineer"
-# }
-
 # ECR settings
 variable "ecr_repository_name" {
   description = "Name of the ECR repository for Clixx application"
   type        = string
-  default     = "clixx-repository"
+  default     = "" 
 }
 
 variable "ecr_repository_url" {
   description = "URL of the ECR repository for Clixx application"
   type        = string
-  default     = "924305315126.dkr.ecr.us-east-1.amazonaws.com/clixx-repository"
+  default     = "" 
+}
+
+variable "ecr_image_tag" {
+  description = "The tag of the Docker image to deploy from ECR"
+  type        = string
+  default     = "latest"
 }
 
 # EFS Throughput Mode
@@ -346,6 +340,7 @@ variable "custom_tags" {
   type        = map(string)
   default     = {}
 }
+
 # Cross-account access variables
 variable "target_account_id" {
   description = "The AWS Account ID to assume the role into"

@@ -1,5 +1,4 @@
-#
-# VPC 12 subnet infrastructure deployment of the Clixx Application.
+# Main.tf handles VPC, Security Groups, RDS, EFS, NLB, Route53, and other core resources.
 locals {
   custom_tags = {
     owner     = "richard.claye@gmail.com"
@@ -44,8 +43,6 @@ resource "aws_security_group" "ec2_sg" {
   description = "Security group for ECS Host EC2 instances"
   vpc_id      = aws_vpc.main.id
 
-  # CHANGE: This is more secure. It only allows traffic on port 80 from the
-  # public subnets where the Network Load Balancer resides, not the entire internet.
   ingress {
     description = "HTTP from NLB subnets"
     from_port   = 80
@@ -279,6 +276,3 @@ resource "aws_efs_mount_target" "clixx_mount_target" {
   subnet_id       = aws_subnet.private_app[count.index].id
   security_groups = [aws_security_group.efs_sg.id]
 }
-
-# REMOVED: The aws_ssm_parameter for "ecr_repository_url" is no longer needed
-# because the application is deployed via a Packer AMI, not an ECR image.

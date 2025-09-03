@@ -179,7 +179,7 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
     {
       name      = "clixx-container"
       # CORRECTED: Uses variables for the ECR repository URL and image tag, as requested for testing.
-      image     = "${var.ecr_repository_url}:${var.ecr_image_tag}"
+      image     = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com/${var.ecr_repository_name}:${var.ecr_image_tag}"
       essential = true
 
       mountPoints = [
