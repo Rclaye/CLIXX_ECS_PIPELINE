@@ -16,27 +16,32 @@ output "private_app_subnet_ids" {
   value       = aws_subnet.private_app[*].id
 }
 
+output "private_db_subnet_ids" {
+  description = "List of private database subnet IDs"
+  value       = aws_subnet.private_db[*].id
+}
+
 # Security Group Outputs
-# MODIFICATION: Renamed for clarity since you are using an NLB, not an ALB.
-output "nlb_instance_security_group_id" {
-  description = "The ID of the EC2 security group used by instances in the NLB target group"
+output "bastion_sg_id" {
+  description = "The ID of the bastion security group"
+  value       = aws_security_group.bastion_sg.id
+}
+
+output "ec2_sg_id" {
+  description = "The ID of the EC2 security group"
   value       = aws_security_group.ec2_sg.id
 }
 
-output "efs_security_group_id" {
-  description = "The ID of the EFS security group"
-  value       = aws_security_group.efs_sg.id
-}
-
-output "rds_security_group_id" {
+output "rds_sg_id" {
   description = "The ID of the RDS security group"
   value       = aws_security_group.rds_sg.id
 }
 
-# DB Instance Outputs
+# Database Outputs
 output "rds_endpoint" {
-  description = "The endpoint of the RDS instance"
+  description = "The connection endpoint for the RDS instance"
   value       = aws_db_instance.clixx_db.endpoint
+  sensitive   = true
 }
 
 output "rds_address" {
@@ -44,55 +49,64 @@ output "rds_address" {
   value       = aws_db_instance.clixx_db.address
 }
 
-# EFS Outputs
-output "efs_id" {
-  description = "The ID of the EFS file system"
-  value       = aws_efs_file_system.clixx_efs.id
-}
-
 # Load Balancer Outputs
 output "nlb_dns_name" {
-  description = "The DNS name of the Load Balancer"
+  description = "DNS name of the Network Load Balancer"
   value       = aws_lb.clixx_nlb.dns_name
 }
 
-# DNS & Website URL Outputs
-output "route53_record_fqdn" {
-  description = "The FQDN of the Route 53 subdomain record"
-  value       = var.create_dns_record ? aws_route53_record.clixx_record[0].fqdn : "DNS record not created."
+output "app_url" {
+  description = "URL to access the application"
+  value       = var.create_dns_record ? "http://${var.new_record}.${trimsuffix(data.aws_route53_zone.clixx_zone.name, ".")}" : aws_lb.clixx_nlb.dns_name
 }
 
-output "website_url" {
-  description = "URL to access the website"
-  value       = var.create_dns_record ? "https://${var.hosted_zone_record_name}" : "https://${aws_lb.clixx_nlb.dns_name}"
+# ECS Outputs
+output "ecs_cluster_name" {
+  description = "Name of the ECS cluster"
+  value       = aws_ecs_cluster.clixx_cluster.name
 }
 
-# ECS & ECR Outputs
+output "ecs_task_definition_arn" {
+  description = "ARN of the ECS task definition"
+  value       = aws_ecs_task_definition.clixx_task_definition.arn
+}
+
+output "ecs_service_name" {
+  description = "Name of the ECS service"
+  value       = aws_ecs_service.clixx_app_service.name
+}
+
+# EFS Outputs
+output "efs_id" {
+  description = "ID of the EFS file system"
+  value       = aws_efs_file_system.clixx_efs.id
+}
+
+output "efs_access_point_id" {
+  description = "ID of the EFS access point"
+  value       = aws_efs_access_point.clixx_access_point.id
+}
+
+# SSM Parameter Outputs
+output "ssm_params" {
+  description = "List of SSM parameter names created"
+  value = [
+    aws_ssm_parameter.rds_endpoint.name,
+    aws_ssm_parameter.efs_id.name,
+    aws_ssm_parameter.lb_dns.name
+  ]
+}
+
+# ECR Repository Output
 output "ecr_repository_url" {
   description = "URL of the ECR repository"
-  value       = data.aws_ecr_repository.clixx_repo.repository_url
+  value       = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com/${var.ecr_repository_name}"
 }
 
-output "ecs_cluster_arn" {
-  description = "ARN of the ECS cluster"
-  value       = aws_ecs_cluster.clixx_cluster.arn
-}
-
-# MODIFICATION: Added CloudTrail outputs here for better organization.
-# CloudTrail Outputs
-output "cloudtrail_arn" {
-  description = "ARN of the CloudTrail"
-  value       = aws_cloudtrail.clixx_trail.arn
-}
-
-output "cloudtrail_log_group" {
-  description = "CloudWatch Log Group for CloudTrail"
-  value       = aws_cloudwatch_log_group.cloudtrail_log_group.name
-}
-
-output "cloudtrail_s3_bucket" {
-  description = "S3 bucket for CloudTrail logs"
-  value       = aws_s3_bucket.clixx_cloudtrail_logs.bucket
+# Bastion Outputs
+output "bastion_public_ip" {
+  description = "Public IP of the bastion host"
+  value       = try(aws_instance.bastion[0].public_ip, "")
 }
 
 # Debugging & Management Outputs
