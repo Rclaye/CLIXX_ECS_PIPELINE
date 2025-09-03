@@ -161,7 +161,7 @@ resource "aws_autoscaling_group" "ecs_asg" {
   max_size         = 4
   desired_capacity = 2
 
-  protect_from_scale_in = false # Set to false to allow managed scaling to work properly
+  protect_from_scale_in = true # Set to true to allow managed scaling to work properly
 
   launch_template {
     id      = aws_launch_template.ecs_launch_template.id
