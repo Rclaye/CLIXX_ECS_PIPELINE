@@ -1,8 +1,10 @@
 #!/bin/bash
-set -e
+# Using -ex will cause the script to exit immediately if a command fails, and it will print each command before execution.
+set -ex
 
 # --- Install dependencies ---
-yum install -y jq aws-cli htop amazon-efs-utils
+# Added httpd to ensure the 'apache' user and group exist before we try to use them.
+yum install -y jq aws-cli htop amazon-efs-utils httpd git
 
 # --- Configure ECS Agent ---
 mkdir -p /etc/ecs
@@ -25,16 +27,33 @@ EFS_ID=$(aws ssm get-parameter --name "${SSM_PARAM_FILE_SYSTEM_ID}" --query "Par
 mkdir -p ${MOUNT_POINT}
 
 # Add EFS to fstab to mount on boot
-echo "$EFS_ID:/ ${MOUNT_POINT} efs _netdev,tls 0 0" >> /etc/fstab
+# Check if the entry already exists to prevent duplicates
+if ! grep -q "$EFS_ID:/" /etc/fstab; then
+  echo "$EFS_ID:/ ${MOUNT_POINT} efs _netdev,tls 0 0" >> /etc/fstab
+fi
 
 # Mount the file system now
 mount -a -t efs defaults
 
-# Grant write permissions to the apache user group (WP containers often run as user `apache`)
-chown -R apache:apache ${MOUNT_POINT}
-chmod -R 775 ${MOUNT_POINT}
+# --- Populate EFS with WordPress Application ---
+# Check if WordPress is already installed to prevent overwriting on instance restart.
+# We check for wp-config.php, a core file.
+if [ ! -f "${MOUNT_POINT}/wp-config.php" ]; then
+    echo "WordPress not found. Installing now..."
+    cd /tmp
+    # Clone the repository instead of downloading WordPress
+    git clone https://github.com/stackitgit/CliXX_Retail_Repository.git
+    # Copy contents of the repository to the mount point
+    cp -r /tmp/CliXX_Retail_Repository/* ${MOUNT_POINT}/
+    # Also copy any hidden files
+    cp -r /tmp/CliXX_Retail_Repository/.* ${MOUNT_POINT}/ 2>/dev/null || true
+    rm -rf /tmp/CliXX_Retail_Repository
+    echo "CliXX Retail Repository cloned to EFS."
+else
+    echo "WordPress is already installed. Skipping installation."
+fi
 
-# Ensure WordPress can write to the mounted directory
+# Grant write permissions to the apache user/group. This is crucial for WordPress functionality.
 chown -R apache:apache ${MOUNT_POINT}
 chmod -R 775 ${MOUNT_POINT}
 

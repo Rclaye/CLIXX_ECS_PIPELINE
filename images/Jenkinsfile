@@ -186,10 +186,14 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                                 cd ${TERRAFORM_DIR}
                                 echo "Initializing Terraform for destroy..."
                                 terraform init -migrate-state
-
-                                echo "Destroying infrastructure..."
-                                # CORRECTED: Use the 'app_ami_id' variable for the destroy command
-                                terraform destroy -var="app_ami_id=${env.AMI_ID}" -var-file="\$TFVARS_FILE" -auto-approve
+                                
+                                echo "Running pre-destroy script to scale down ECS service..."
+                                chmod +x pre_destroy.sh
+                                ./pre_destroy.sh || echo "Pre-destroy script failed but continuing with destroy"
+                                
+                                echo "Destroying infrastructure with 30-minute timeout..."
+                                # Use timeout command to prevent indefinite hangs
+                                timeout 30m terraform destroy -var="app_ami_id=${env.AMI_ID}" -var-file="\$TFVARS_FILE" -auto-approve
                             """
                             slackSend(
                                 channel: '#stackjenkins',
@@ -200,9 +204,47 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                             slackSend(
                                 channel: '#stackjenkins',
                                 color: '#C0392B',
-                                message: "ERROR: TERRAFORM DESTROY FAILED. Manual cleanup may be required."
+                                message: "ERROR: TERRAFORM DESTROY FAILED. Attempting force cleanup with AWS CLI."
                             )
-                            throw e
+                            
+                            // Emergency cleanup using AWS CLI if Terraform destroy fails
+                            sh """
+                                set +e  # Continue even if commands fail
+                                cd ${TERRAFORM_DIR}
+                                
+                                echo "Running emergency AWS CLI cleanup..."
+                                
+                                # Get AWS region from tfvars
+                                AWS_REGION=\$(grep -o 'aws_region\\s*=\\s*"[^"]*"' \$TFVARS_FILE | cut -d'"' -f2)
+                                if [ -z "\$AWS_REGION" ]; then
+                                  AWS_REGION="us-east-1"
+                                fi
+                                
+                                # Try to get cluster and service name from Terraform state
+                                ECS_CLUSTER=\$(terraform state show aws_ecs_cluster.clixx_cluster 2>/dev/null | grep "name" | head -1 | awk -F\\" '{print \$2}')
+                                ECS_SERVICE=\$(terraform state show aws_ecs_service.clixx_app_service 2>/dev/null | grep "name" | head -1 | awk -F\\" '{print \$2}')
+                                
+                                # Force update ECS service desired count to 0
+                                if [ -n "\$ECS_CLUSTER" ] && [ -n "\$ECS_SERVICE" ]; then
+                                    echo "Force scaling ECS service to 0..."
+                                    aws ecs update-service --cluster "\$ECS_CLUSTER" --service "\$ECS_SERVICE" --desired-count 0 --region "\$AWS_REGION" --force-new-deployment || true
+                                    
+                                    # Wait briefly for scaling to start
+                                    sleep 30
+                                    
+                                    # Force delete the service if it still exists
+                                    echo "Force deleting ECS service..."
+                                    aws ecs delete-service --cluster "\$ECS_CLUSTER" --service "\$ECS_SERVICE" --force --region "\$AWS_REGION" || true
+                                fi
+                                
+                                echo "Emergency cleanup completed. Some resources may remain and require manual cleanup."
+                            """
+                            
+                            slackSend(
+                                channel: '#stackjenkins',
+                                color: '#C0392B',
+                                message: "EMERGENCY CLEANUP ATTEMPTED. Manual verification recommended."
+                            )
                         }
                     }
                 }

@@ -323,8 +323,8 @@ resource "aws_lb_target_group" "clixx_tg" {
   vpc_id      = aws_vpc.main.id
   target_type = "instance"
   
-  # MODIFICATION: Added deregistration_delay to speed up destroy operations.
-  deregistration_delay = 60
+  # Reduce deregistration_delay to minimum value (30 seconds) to speed up destroy operations
+  deregistration_delay = 30
 
   health_check {
     enabled             = true
