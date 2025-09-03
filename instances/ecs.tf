@@ -380,8 +380,7 @@ resource "aws_ecs_service" "clixx_app_service" {
   deployment_maximum_percent         = 150
   deployment_minimum_healthy_percent = 50
   
-  # Set a reasonable force_delete timeout to prevent long waits during destroy
-  force_delete_timeout = "15m"
+  # Remove force_delete_timeout as it's not supported in your AWS provider version
 
   # This ensures the ASG and Capacity Provider are set up before the service tries to use them
   depends_on = [
