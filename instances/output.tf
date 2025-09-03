@@ -103,12 +103,6 @@ output "ecr_repository_url" {
   value       = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com/${var.ecr_repository_name}"
 }
 
-# Bastion Outputs
-output "bastion_public_ip" {
-  description = "Public IP of the bastion host"
-  value       = try(aws_instance.bastion[0].public_ip, "")
-}
-
 # Debugging & Management Outputs
 output "connect_to_ecs_instance_command" {
   description = "Command to find an ECS instance ID and connect using SSM Session Manager."
