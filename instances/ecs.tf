@@ -65,6 +65,8 @@ resource "aws_launch_template" "ecs_launch_template" {
   key_name      = var.private_key_name
 
   vpc_security_group_ids = [aws_security_group.ec2_sg.id]
+  
+  # CORRECTED: This was the main source of the error. The IAM profile must be correctly assigned here.
   iam_instance_profile {
     name = aws_iam_instance_profile.ecs_instance_profile.name
   }
@@ -179,7 +181,7 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
     {
       name      = "clixx-container"
       # CORRECTED: Uses variables for the ECR repository URL and image tag, as requested for testing.
-      image     = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com/${var.ecr_repository_name}:${var.ecr_image_tag}"
+      image     = "${var.ecr_repository_url}:${var.ecr_image_tag}"
       essential = true
 
       mountPoints = [
