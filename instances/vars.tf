@@ -277,7 +277,7 @@ variable "wp_admin_email" {
 variable "ecr_repository_name" {
   description = "Name of the ECR repository for Clixx application"
   type        = string
-  default     = "" 
+  default     = "clixx-repository2" # The name of your ECR repository
 }
 
 variable "ecr_repository_url" {

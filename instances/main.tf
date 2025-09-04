@@ -11,6 +11,12 @@ locals {
 # Data source to get the current AWS account ID.
 data "aws_caller_identity" "current" {}
 
+# CORRECTED: Added a data source to look up your ECR repository dynamically.
+# This makes the repository URL available to other resources, like the ECS task definition.
+data "aws_ecr_repository" "clixx_repo" {
+  name = var.ecr_repository_name
+}
+
 # Security group for the Bastion Host
 resource "aws_security_group" "bastion_sg" {
   name        = "clixx-bastion-sg"
