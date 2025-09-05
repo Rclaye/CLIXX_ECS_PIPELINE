@@ -279,6 +279,30 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
         {
           name  = "DB_PASSWORD",
           value = var.db_password
+        },
+        {
+          name  = "WORDPRESS_DB_HOST",
+          value = aws_db_instance.clixx_db.address
+        },
+        {
+          name  = "WORDPRESS_DB_NAME",
+          value = var.db_name
+        },
+        {
+          name  = "WORDPRESS_DB_USER",
+          value = var.db_user
+        },
+        {
+          name  = "WORDPRESS_DB_PASSWORD",
+          value = var.db_password
+        },
+        {
+          name  = "WORDPRESS_CONFIG_EXTRA",
+          value = "define('WP_DEBUG', true); define('WP_DEBUG_LOG', true); define('WP_HOME', 'http://${aws_lb.clixx_nlb.dns_name}'); define('WP_SITEURL', 'http://${aws_lb.clixx_nlb.dns_name}');"
+        },
+        {
+          name  = "APACHE_SERVER_NAME",
+          value = aws_lb.clixx_nlb.dns_name
         }
       ],
 
