@@ -137,6 +137,30 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                     """
                 }
             }
+            post {
+                success {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#2ECC71',
+                        message: """TERRAFORM APPLY SUCCESS
+All resources have been successfully deployed.
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
+See console output for details: ${BUILD_URL}console"""
+                    )
+                }
+                failure {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#E74C3C',
+                        message: """TERRAFORM APPLY FAILED
+Infrastructure deployment has failed.
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
+See console output for details: ${BUILD_URL}console"""
+                    )
+                }
+            }
         }
     } // End of main stages block
 

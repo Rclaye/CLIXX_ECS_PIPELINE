@@ -289,7 +289,7 @@ variable "ecr_repository_url" {
 variable "ecr_image_tag" {
   description = "The tag of the Docker image to deploy from ECR"
   type        = string
-  default     = "latest"
+  default     = "1.1"  # Updated to match the actual tag in your ECR repository
 }
 
 # EFS Throughput Mode

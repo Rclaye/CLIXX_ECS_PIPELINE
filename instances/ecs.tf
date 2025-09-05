@@ -252,7 +252,7 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
   container_definitions = jsonencode([
     {
       name      = "clixx-container"
-      image     = "${data.aws_ecr_repository.clixx_repo.repository_url}:latest"
+      image     = "${data.aws_ecr_repository.clixx_repo.repository_url}:1.1"
       essential = true
 
       portMappings = [
