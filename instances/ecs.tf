@@ -262,8 +262,8 @@ resource "aws_iam_role_policy_attachment" "ecs_task_role_efs_policy" {
 # ECS Task Definition
 resource "aws_ecs_task_definition" "clixx_task" {
   family                   = "clixx-app-task"
-  network_mode             = "awsvpc"
-  requires_compatibilities = ["EC2"]  # Using EC2 launch type to match your infrastructure
+  network_mode             = "bridge"  # Changed from "awsvpc" to "bridge"
+  requires_compatibilities = ["EC2"]
   cpu                      = "512"
   memory                   = "1024"
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
@@ -356,12 +356,8 @@ resource "aws_ecs_service" "clixx_service" {
   desired_count   = 2
   launch_type     = "EC2"
   
-  network_configuration {
-    subnets          = aws_subnet.private_app[*].id
-    security_groups  = [aws_security_group.ec2_sg.id]
-    assign_public_ip = false
-  }
-
+  # Remove the network_configuration block as it's not needed with bridge mode
+  
   # Connect to your existing NLB target group
   load_balancer {
     target_group_arn = aws_lb_target_group.clixx_tg.arn
@@ -381,5 +377,7 @@ resource "aws_ecs_service" "clixx_service" {
     { Name = "clixx-service" }
   )
 }
-
-# Using data sources from main.tf, not duplicating them
+    local.custom_tags,
+    { Name = "clixx-service" }
+  )
+}
