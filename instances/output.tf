@@ -68,12 +68,12 @@ output "ecs_cluster_name" {
 
 output "ecs_task_definition_arn" {
   description = "ARN of the ECS task definition"
-  value       = aws_ecs_task_definition.clixx_task_definition.arn
+  value       = aws_ecs_task_definition.clixx_task.arn
 }
 
 output "ecs_service_name" {
   description = "Name of the ECS service"
-  value       = aws_ecs_service.clixx_app_service.name
+  value       = aws_ecs_service.clixx_service.name
 }
 
 # EFS Outputs
