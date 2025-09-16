@@ -355,9 +355,7 @@ resource "aws_ecs_service" "clixx_service" {
   task_definition = aws_ecs_task_definition.clixx_task.arn
   desired_count   = 2
   launch_type     = "EC2"
-  
-  # Remove the network_configuration block as it's not needed with bridge mode
-  
+    
   # Connect to your existing NLB target group
   load_balancer {
     target_group_arn = aws_lb_target_group.clixx_tg.arn
@@ -371,13 +369,7 @@ resource "aws_ecs_service" "clixx_service" {
     aws_lb_listener.clixx_http_listener
   ]
 
-  tags = merge(
-    var.common_tags,
-    local.custom_tags,
-    { Name = "clixx-service" }
-  )
-}
-    local.custom_tags,
-    { Name = "clixx-service" }
-  )
+  tags = {
+    Name = "clixx-service"
+  }
 }
