@@ -9,9 +9,11 @@ resource "aws_ecs_cluster" "clixx_cluster" {
     value = "enabled"
   }
 
-  tags = {
-    Name = "clixx-cluster"
-  }
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-cluster" }
+  )
 }
 
 # IAM role for EC2 instances that will host ECS tasks
@@ -149,10 +151,18 @@ resource "aws_ecs_capacity_provider" "clixx_capacity_provider" {
     managed_termination_protection = "ENABLED"
 
     managed_scaling {
-      status          = "ENABLED"
-      target_capacity = 100
+      maximum_scaling_step_size = 5
+      minimum_scaling_step_size = 1
+      status                    = "ENABLED"
+      target_capacity           = 100
     }
   }
+
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-capacity-provider" }
+  )
 }
 
 # ECS Cluster Capacity Provider Association
@@ -184,77 +194,87 @@ resource "aws_iam_role" "ecs_task_execution_role" {
       }
     ]
   })
+
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-ecs-task-execution-role" }
+  )
 }
 
+# IAM Role for ECS Tasks
+resource "aws_iam_role" "ecs_task_role" {
+  name = "clixx-ecs-task-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "ecs-tasks.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-ecs-task-role" }
+  )
+}
+
+# Attach policies to the execution role
 resource "aws_iam_role_policy_attachment" "ecs_task_execution_role_policy" {
   role       = aws_iam_role.ecs_task_execution_role.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-# Create a custom policy for ECR access
-resource "aws_iam_policy" "ecs_ecr_access_policy" {
-  name        = "clixx-ecs-ecr-access"
-  description = "Allow ECS tasks to pull from private ECR repositories"
+# EFS access policy for task role
+resource "aws_iam_policy" "ecs_efs_access_policy" {
+  name        = "clixx-ecs-efs-access-policy"
+  description = "Allow ECS tasks to access EFS"
 
   policy = jsonencode({
-    Version = "2012-10-17",
+    Version = "2012-10-17"
     Statement = [
       {
-        Effect = "Allow",
+        Effect = "Allow"
         Action = [
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:BatchGetImage",
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:GetAuthorizationToken"
-        ],
-        Resource = "*"
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess"
+        ]
+        Resource = aws_efs_file_system.clixx_efs.arn
       }
     ]
   })
 }
 
-# Attach our custom ECR policy to the task execution role
-resource "aws_iam_role_policy_attachment" "ecs_task_ecr_policy" {
-  role       = aws_iam_role.ecs_task_execution_role.name
-  policy_arn = aws_iam_policy.ecs_ecr_access_policy.arn
-}
-
-# CloudWatch Log Group for ECS
-resource "aws_cloudwatch_log_group" "ecs_logs" {
-  name              = "/ecs/clixx-app"
-  retention_in_days = 30
-  tags = { Name = "clixx-app-logs" }
+# Attach EFS policy to task role
+resource "aws_iam_role_policy_attachment" "ecs_task_role_efs_policy" {
+  role       = aws_iam_role.ecs_task_role.name
+  policy_arn = aws_iam_policy.ecs_efs_access_policy.arn
 }
 
 # ECS Task Definition
-resource "aws_ecs_task_definition" "clixx_task_definition" {
+resource "aws_ecs_task_definition" "clixx_task" {
   family                   = "clixx-app-task"
-  network_mode             = "bridge"
-  requires_compatibilities = ["EC2"]
-  cpu                      = "1024"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["EC2"]  # Using EC2 launch type to match your infrastructure
+  cpu                      = "512"
   memory                   = "1024"
-
-  execution_role_arn = aws_iam_role.ecs_task_execution_role.arn
-
-  volume {
-    name = "wordpress-data"
-    
-    efs_volume_configuration {
-      file_system_id     = aws_efs_file_system.clixx_efs.id
-      transit_encryption = "ENABLED"
-      
-      authorization_config {
-        access_point_id = aws_efs_access_point.clixx_access_point.id
-      }
-    }
-  }
+  execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
+  task_role_arn            = aws_iam_role.ecs_task_role.arn
 
   container_definitions = jsonencode([
     {
       name      = "clixx-container"
-      image     = "${data.aws_ecr_repository.clixx_repo.repository_url}:1.1"
+      image     = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com/${var.ecr_repository_name}:1.1"
       essential = true
-
+      
       portMappings = [
         {
           containerPort = 80
@@ -262,98 +282,104 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
           protocol      = "tcp"
         }
       ]
-
-      environment = [
-        {
-          name  = "DB_HOST",
-          value = aws_db_instance.clixx_db.address
-        },
-        {
-          name  = "DB_NAME",
-          value = var.db_name
-        },
-        {
-          name  = "DB_USER",
-          value = var.db_user
-        },
-        {
-          name  = "DB_PASSWORD",
-          value = var.db_password
-        },
-        {
-          name  = "WORDPRESS_DB_HOST",
-          value = aws_db_instance.clixx_db.address
-        },
-        {
-          name  = "WORDPRESS_DB_NAME",
-          value = var.db_name
-        },
-        {
-          name  = "WORDPRESS_DB_USER",
-          value = var.db_user
-        },
-        {
-          name  = "WORDPRESS_DB_PASSWORD",
-          value = var.db_password
-        },
-        {
-          name  = "WORDPRESS_CONFIG_EXTRA",
-          value = "define('WP_DEBUG', true); define('WP_DEBUG_LOG', true); define('WP_HOME', 'http://${aws_lb.clixx_nlb.dns_name}'); define('WP_SITEURL', 'http://${aws_lb.clixx_nlb.dns_name}');"
-        },
-        {
-          name  = "APACHE_SERVER_NAME",
-          value = aws_lb.clixx_nlb.dns_name
-        }
-      ],
-
+      
       mountPoints = [
         {
-          sourceVolume  = "wordpress-data",
-          containerPath = "/var/www/html/wp-content/uploads"
+          sourceVolume  = "wordpress-data"
+          containerPath = "/var/www/html"
+          readOnly      = false
         }
-      ],
-
+      ]
+      
+      environment = [
+        {
+          name  = "APACHE_SERVER_NAME"
+          value = "${var.new_record}.${trimsuffix(data.aws_route53_zone.clixx_zone.name, ".")}"
+        }
+      ]
+      
       logConfiguration = {
         logDriver = "awslogs"
         options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.ecs_logs.name
+          "awslogs-group"         = "/ecs/clixx-app"
           "awslogs-region"        = var.aws_region
-          "awslogs-stream-prefix" = "ecs"
+          "awslogs-stream-prefix" = "clixx"
+          "awslogs-create-group"  = "true"
         }
       }
+      
+      # This command fixes the Apache ServerName warning
+      command = [
+        "/bin/bash", 
+        "-c", 
+        "echo 'ServerName ${var.new_record}.${trimsuffix(data.aws_route53_zone.clixx_zone.name, ".")}' >> /etc/apache2/apache2.conf && apache2-foreground"
+      ]
     }
   ])
 
-  tags = { Name = "clixx-app-task" }
-}
-
-# ECS Service definition
-resource "aws_ecs_service" "clixx_app_service" {
-  name            = "clixx-app-service"
-  cluster         = aws_ecs_cluster.clixx_cluster.id
-  task_definition = aws_ecs_task_definition.clixx_task_definition.arn
-  desired_count   = 2
-
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.clixx_capacity_provider.name
-    weight            = 1
-    base              = 1
+  volume {
+    name = "wordpress-data"
+    
+    efs_volume_configuration {
+      file_system_id     = aws_efs_file_system.clixx_efs.id
+      transit_encryption = "ENABLED"
+      authorization_config {
+        access_point_id = aws_efs_access_point.clixx_access_point.id
+      }
+    }
   }
 
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-task-definition" }
+  )
+}
+
+# CloudWatch Log Group for ECS
+resource "aws_cloudwatch_log_group" "ecs_logs" {
+  name              = "/ecs/clixx-app"
+  retention_in_days = 30
+  
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-ecs-logs" }
+  )
+}
+
+# ECS Service
+resource "aws_ecs_service" "clixx_service" {
+  name            = "clixx-service"
+  cluster         = aws_ecs_cluster.clixx_cluster.id
+  task_definition = aws_ecs_task_definition.clixx_task.arn
+  desired_count   = 2
+  launch_type     = "EC2"
+  
+  network_configuration {
+    subnets          = aws_subnet.private_app[*].id
+    security_groups  = [aws_security_group.ec2_sg.id]
+    assign_public_ip = false
+  }
+
+  # Connect to your existing NLB target group
   load_balancer {
     target_group_arn = aws_lb_target_group.clixx_tg.arn
     container_name   = "clixx-container"
     container_port   = 80
   }
 
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
-  }
+  # Ensure that the EFS mount targets are available before the ECS service starts
+  depends_on = [
+    aws_efs_mount_target.clixx_mount_target,
+    aws_lb_listener.clixx_http_listener
+  ]
 
-  lifecycle {
-    ignore_changes = [desired_count]
-  }
-
-  tags = { Name = "clixx-app-service" }
+  tags = merge(
+    var.common_tags,
+    local.custom_tags,
+    { Name = "clixx-service" }
+  )
 }
+
+# Using data sources from main.tf, not duplicating them
