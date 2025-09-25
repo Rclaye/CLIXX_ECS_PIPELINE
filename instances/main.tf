@@ -1,13 +1,15 @@
 # VPC 12 subnet infrastructure deployment of the Clixx Application.
 # Main.tf file for deploying security groups, RDS instances, and other resources.
 
-# AWS Provider configuration
-provider "aws" {
-  region = var.aws_region
-}
-
 # Get current AWS account information
 data "aws_caller_identity" "current" {}
+
+# ACM certificate data source for SSL/TLS
+data "aws_acm_certificate" "clixx_cert" {
+  domain      = var.certificate_domain
+  statuses    = ["ISSUED"]
+  most_recent = true
+}
 
 locals {
   custom_tags = {
