@@ -1,5 +1,14 @@
 # VPC 12 subnet infrastructure deployment of the Clixx Application.
 # Main.tf file for deploying security groups, RDS instances, and other resources.
+
+# AWS Provider configuration
+provider "aws" {
+  region = var.aws_region
+}
+
+# Get current AWS account information
+data "aws_caller_identity" "current" {}
+
 locals {
   custom_tags = {
     owner       = "richard.claye@gmail.com"

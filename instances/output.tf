@@ -68,12 +68,12 @@ output "ecs_cluster_name" {
 
 output "ecs_task_definition_arn" {
   description = "ARN of the ECS task definition"
-  value       = aws_ecs_task_definition.clixx_task.arn
+  value       = aws_ecs_task_definition.clixx_task_definition.arn
 }
 
 output "ecs_service_name" {
   description = "Name of the ECS service"
-  value       = aws_ecs_service.clixx_service.name
+  value       = aws_ecs_service.clixx_app_service.name
 }
 
 # EFS Outputs
@@ -100,7 +100,7 @@ output "ssm_params" {
 # ECR Repository Output
 output "ecr_repository_url" {
   description = "URL of the ECR repository"
-  value       = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com/${var.ecr_repository_name}"
+  value       = data.aws_ecr_repository.clixx_repo.repository_url
 }
 
 # Debugging & Management Outputs
