@@ -277,7 +277,7 @@ variable "wp_admin_email" {
 variable "ecr_repository_name" {
   description = "Name of the ECR repository for Clixx application"
   type        = string
-  default     = "clixx-repository2" # The name of your ECR repository
+  default     = "clixx-repository" # The name of your ECR repository
 }
 
 variable "ecr_repository_url" {
@@ -289,7 +289,7 @@ variable "ecr_repository_url" {
 variable "ecr_image_tag" {
   description = "The tag of the Docker image to deploy from ECR"
   type        = string
-  default     = "1.1"  # Updated to match the actual tag in your ECR repository
+  default     = "clixx-img-1.0"  # Updated to match the actual tag in your ECR repository
 }
 
 # EFS Throughput Mode
@@ -310,7 +310,7 @@ variable "efs_performance_mode" {
 variable "ecs_cluster_name" {
   description = "Name of the ECS cluster"
   type        = string
-  default     = "clixx-cluster"
+  default     = "clixx-cluster-rc"
 }
 
 # ECS Service Name
