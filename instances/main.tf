@@ -4,13 +4,6 @@
 # Get current AWS account information
 data "aws_caller_identity" "current" {}
 
-# ACM certificate data source for SSL/TLS
-data "aws_acm_certificate" "clixx_cert" {
-  domain      = var.certificate_domain
-  statuses    = ["ISSUED"]
-  most_recent = true
-}
-
 locals {
   custom_tags = {
     owner       = "richard.claye@gmail.com"
