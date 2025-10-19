@@ -6,13 +6,13 @@ pipeline {
         VERSION = "1.0.${BUILD_NUMBER}"
         TERRAFORM_DIR = "instances"
         PACKER_DIR = "images"
-        ECR_IMAGE_TAG = "latest"  // Use latest from Docker pipeline
+        ECR_IMAGE_TAG = "latest"
         AWS_REGION = "us-east-1"
         DEV_ACCOUNT = "924305315126"
     }
 
     stages {
-        stage('Initialize Parameters') {
+        stage('🎬 Initialize Deployment') {
             steps {
                 script {
                     def userInput = input(
@@ -35,7 +35,7 @@ pipeline {
             }
         }
 
-        stage('Packer AMI Build'){
+        stage('📦 Build AMI') {
             when {
                 expression { env.DEPLOY == 'Apply' }
             }
@@ -43,7 +43,7 @@ pipeline {
                 slackSend(
                     channel: '#stackjenkins',
                     color: '#FFFF01',
-                    message: """CLIXX ECS AMI BUILD STARTING
+                    message: """🔨 AMI BUILD STARTING
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 )
@@ -62,7 +62,7 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                         def amiIdMatcher = (packerOutput =~ /(?m)us-east-1: (ami-[-a-z0-9]+)/)
                         if (amiIdMatcher.find()) {
                             env.AMI_ID = amiIdMatcher.group(1)
-                            echo "Successfully built AMI ID: ${env.AMI_ID}"
+                            echo "✅ Successfully built AMI ID: ${env.AMI_ID}"
                         } else {
                             error("Could not parse AMI ID from Packer output.")
                         }
@@ -76,7 +76,7 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#2ECC71',
-                        message: """PACKER AMI BUILD SUCCESS
+                        message: """✅ AMI BUILD SUCCESS
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
 AMI ID: ${env.AMI_ID}"""
@@ -85,12 +85,12 @@ AMI ID: ${env.AMI_ID}"""
             }
         }
 
-        stage('Terraform Init') {
+        stage('🔧 Prepare Infrastructure') {
             steps {
                 slackSend(
                     channel: '#stackjenkins',
                     color: '#3498DB',
-                    message: """TERRAFORM INIT
+                    message: """🔧 INFRASTRUCTURE PREPARATION
 Status: Started
 User: ${env.RUNNER}"""
                 )
@@ -101,13 +101,13 @@ User: ${env.RUNNER}"""
             }
         }
 
-        stage('Terraform Plan') {
+        stage('📋 Plan Deployment') {
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#F39C12',
-                        message: """TERRAFORM PLAN
+                        message: """📋 DEPLOYMENT PLANNING
 Status: Started
 User: ${env.RUNNER}"""
                     )
@@ -124,13 +124,13 @@ User: ${env.RUNNER}"""
             }
         }
 
-        stage('Terraform Apply') {
+        stage('🚀 Deploy Infrastructure') {
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#2ECC71',
-                        message: """TERRAFORM APPLY
+                        message: """🚀 DEPLOYING INFRASTRUCTURE
 Status: Started
 User: ${env.RUNNER}"""
                     )
@@ -145,7 +145,7 @@ User: ${env.RUNNER}"""
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#2ECC71',
-                        message: """TERRAFORM APPLY SUCCESS ✅
+                        message: """✅ DEPLOYMENT SUCCESS
 All ECS resources deployed successfully!
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
@@ -156,7 +156,7 @@ Console: ${BUILD_URL}console"""
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#E74C3C',
-                        message: """TERRAFORM APPLY FAILED ❌
+                        message: """❌ DEPLOYMENT FAILED
 Infrastructure deployment failed.
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
@@ -176,7 +176,7 @@ Console: ${BUILD_URL}console"""
                     try {
                         input(
                             id: 'destroy_confirm',
-                            message: "Deployment successful. Destroy environment?",
+                            message: "🎉 Deployment successful! Destroy environment?",
                             parameters: [
                                 [$class: 'BooleanParameterDefinition', 
                                  defaultValue: false, 
@@ -188,14 +188,14 @@ Console: ${BUILD_URL}console"""
                         slackSend(
                             channel: '#stackjenkins',
                             color: '#E74C3C',
-                            message: "DESTROY APPROVED by ${env.RUNNER}"
+                            message: "🗑️ DESTROY APPROVED by ${env.RUNNER}"
                         )
                     } catch(err) {
                         destroyInfra = false
                         slackSend(
                             channel: '#stackjenkins',
                             color: '#2ECC71',
-                            message: "Infrastructure remains deployed"
+                            message: "✅ Infrastructure remains deployed"
                         )
                     }
                 } else {
@@ -203,12 +203,12 @@ Console: ${BUILD_URL}console"""
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#C0392B',
-                        message: "PIPELINE FAILED - Auto cleanup triggered"
+                        message: "⚠️ PIPELINE FAILED - Auto cleanup triggered"
                     )
                 }
 
                 if (destroyInfra) {
-                    echo "Proceeding with Terraform Destroy..."
+                    echo "🧹 Proceeding with Infrastructure Cleanup..."
                     withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
                         try {
                             sh """
@@ -230,7 +230,7 @@ Console: ${BUILD_URL}console"""
                                     sleep 30
                                 fi
                                 
-                                echo "Running Terraform destroy..."
+                                echo "Running infrastructure destroy..."
                                 terraform destroy \
                                   -var="ecs_ami_id=${env.AMI_ID}" \
                                   -var="ecr_image_tag=${ECR_IMAGE_TAG}" \
@@ -240,13 +240,13 @@ Console: ${BUILD_URL}console"""
                             slackSend(
                                 channel: '#stackjenkins',
                                 color: '#9B59B6',
-                                message: "TERRAFORM DESTROY SUCCESSFUL"
+                                message: "✅ INFRASTRUCTURE DESTROYED SUCCESSFULLY"
                             )
                         } catch (e) {
                             slackSend(
                                 channel: '#stackjenkins',
                                 color: '#C0392B',
-                                message: "TERRAFORM DESTROY FAILED - Manual cleanup required"
+                                message: "❌ DESTROY FAILED - Manual cleanup required"
                             )
                             throw e
                         }

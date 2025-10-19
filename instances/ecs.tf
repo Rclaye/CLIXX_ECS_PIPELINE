@@ -322,7 +322,3 @@ output "ecs_cluster_name" {
 output "ecs_service_name" {
   value = aws_ecs_service.clixx_service.name
 }
-
-output "ecr_repository_url" {
-  value = data.aws_ecr_repository.clixx_repo.repository_url
-}
