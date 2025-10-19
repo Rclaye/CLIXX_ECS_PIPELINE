@@ -1,52 +1,41 @@
 #!/bin/bash
-# Using -ex will cause the script to exit immediately if a command fails, and it will print each command before execution.
-set -ex
+set -e
 
-# --- Install dependencies ---
-yum install -y jq aws-cli htop amazon-efs-utils git
+# Configure ECS agent
+echo "ECS_CLUSTER=${ECS_CLUSTER_NAME}" >> /etc/ecs/ecs.config
+echo "ECS_ENABLE_TASK_IAM_ROLE=true" >> /etc/ecs/ecs.config
+echo "ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true" >> /etc/ecs/ecs.config
 
-# --- Configure ECS Agent ---
-mkdir -p /etc/ecs
-# Use the cluster name passed from Terraform
-cat > /etc/ecs/ecs.config <<EOF
-ECS_CLUSTER=${ECS_CLUSTER_NAME}
-ECS_ENGINE_TASK_CLEANUP_WAIT_DURATION=1h
-ECS_IMAGE_PULL_BEHAVIOR=prefer-cached
-ECS_DISABLE_IMAGE_CLEANUP=false
-ECS_AVAILABLE_LOGGING_DRIVERS=["json-file","awslogs"]
-ECS_UPDATES_ENABLED=true
-AWS_DEFAULT_REGION=${AWS_REGION}
+# Start ECS agent
+systemctl enable --now ecs
+systemctl enable --now amazon-ssm-agent
+
+# Install CloudWatch agent
+yum install -y amazon-cloudwatch-agent
+
+# Configure CloudWatch
+cat > /opt/aws/amazon-cloudwatch-agent/etc/config.json <<'EOF'
+{
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/ecs/ecs-agent.log",
+            "log_group_name": "/aws/ecs/agent",
+            "log_stream_name": "{instance_id}"
+          }
+        ]
+      }
+    }
+  }
+}
 EOF
 
-# --- Mount EFS for data persistence if needed ---
-# Get the EFS File System ID from the SSM Parameter passed by Terraform
-EFS_ID=$(aws ssm get-parameter --name "${SSM_PARAM_FILE_SYSTEM_ID}" --query "Parameter.Value" --output text --region ${AWS_REGION})
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config \
+  -m ec2 \
+  -s \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
 
-# Create the mount point directory
-mkdir -p ${MOUNT_POINT}
-
-# Add EFS to fstab to mount on boot
-if ! grep -q "$EFS_ID:/" /etc/fstab; then
-  echo "$EFS_ID:/ ${MOUNT_POINT} efs _netdev,tls 0 0" >> /etc/fstab
-fi
-
-# Mount the file system now
-mount -a -t efs defaults
-
-# Ensure permissions are set correctly for WordPress uploads
-mkdir -p ${MOUNT_POINT}/wp-content/uploads
-chmod 777 ${MOUNT_POINT}/wp-content/uploads
-
-# Add this to debug EFS mounting
-echo "DEBUG: EFS mount status at $(date)" >> /var/log/ecs/efs-debug.log
-df -h | grep efs >> /var/log/ecs/efs-debug.log
-ls -la ${MOUNT_POINT} >> /var/log/ecs/efs-debug.log
-
-echo "EFS volume $EFS_ID mounted to ${MOUNT_POINT}"
-
-# --- Start Services ---
-# Enable and start Docker and ECS services
-systemctl enable --now docker
-systemctl enable --now ecs
-
-echo "ECS instance configuration complete at $(date)"
+echo "ECS instance setup complete"

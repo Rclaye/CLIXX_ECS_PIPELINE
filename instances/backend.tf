@@ -1,6 +1,6 @@
 terraform{
     backend "s3"{
-        bucket= "ecs-jenkins-bucket-rc"
+        bucket= "ecs-docker-bucket"
         key = "terraform.tfstate"
         region="us-east-1"
         #use_lockfile = true

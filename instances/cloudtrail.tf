@@ -1,9 +1,12 @@
 # CloudTrail configuration for API activity monitoring
 
+# Data source for current AWS account information
+data "aws_caller_identity" "current" {}
+
 # S3 Bucket for CloudTrail logs with proper security settings
 resource "aws_s3_bucket" "clixx_cloudtrail_logs" {
-  bucket        = "clixx-cloudtrail-logs-${data.aws_caller_identity.current.account_id}"
-  force_destroy = true # Set to false in production
+  bucket = "clixx-cloudtrail-logs-${data.aws_caller_identity.current.account_id}"
+  force_destroy = true  # Set to false in production
 
   tags = merge(
     var.common_tags,
@@ -12,8 +15,6 @@ resource "aws_s3_bucket" "clixx_cloudtrail_logs" {
     },
     local.custom_tags
   )
-
-  depends_on = [aws_vpc.main]
 }
 
 # Block public access for the CloudTrail logs bucket
@@ -72,10 +73,12 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail_encryp
   }
 }
 
-# Create CloudWatch Log Group for CloudTrail
+# Create CloudWatch Log Group for CloudTrail without KMS encryption initially
 resource "aws_cloudwatch_log_group" "cloudtrail_log_group" {
   name              = "/aws/cloudtrail/clixx-trail"
   retention_in_days = 90
+  # Initially disable KMS encryption - add it back later after successful deployment
+  # kms_key_id        = aws_kms_key.clixx_logs_key.arn
 
   tags = merge(
     var.common_tags,
@@ -89,7 +92,7 @@ resource "aws_cloudwatch_log_group" "cloudtrail_log_group" {
 # IAM role for CloudTrail to CloudWatch Logs
 resource "aws_iam_role" "cloudtrail_to_cloudwatch" {
   name = "cloudtrail-to-cloudwatch-role"
-
+  
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -116,7 +119,7 @@ resource "aws_iam_role" "cloudtrail_to_cloudwatch" {
 resource "aws_iam_role_policy" "cloudtrail_to_cloudwatch_policy" {
   name = "cloudtrail-to-cloudwatch-policy"
   role = aws_iam_role.cloudtrail_to_cloudwatch.id
-
+  
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -125,7 +128,7 @@ resource "aws_iam_role_policy" "cloudtrail_to_cloudwatch_policy" {
         Action = [
           "logs:CreateLogStream",
           "logs:PutLogEvents",
-          "logs:DescribeLogStreams"
+          "logs:DescribeLogStreams"  # Add this permission
         ]
         Resource = "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
       }
@@ -133,17 +136,21 @@ resource "aws_iam_role_policy" "cloudtrail_to_cloudwatch_policy" {
   })
 }
 
-# CloudTrail configuration
+# CloudTrail configuration - initially without KMS encryption
 resource "aws_cloudtrail" "clixx_trail" {
   name                          = "clixx-trail"
   s3_bucket_name                = aws_s3_bucket.clixx_cloudtrail_logs.id
   include_global_service_events = true
   is_multi_region_trail         = true
   enable_log_file_validation    = true
+  # Initially disable KMS encryption - add it back later after successful deployment
+  # kms_key_id                    = aws_kms_key.cloudtrail_key.arn
+  
+  # Send a copy of trail events to CloudWatch Logs
+  cloud_watch_logs_group_arn    = "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
+  cloud_watch_logs_role_arn     = aws_iam_role.cloudtrail_to_cloudwatch.arn
 
-  cloud_watch_logs_group_arn = "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
-  cloud_watch_logs_role_arn  = aws_iam_role.cloudtrail_to_cloudwatch.arn
-
+  # Record all event types
   event_selector {
     read_write_type           = "All"
     include_management_events = true
@@ -159,7 +166,40 @@ resource "aws_cloudtrail" "clixx_trail" {
 
   depends_on = [
     aws_s3_bucket_policy.cloudtrail_bucket_policy,
+    aws_s3_bucket.clixx_cloudtrail_logs,
     aws_cloudwatch_log_group.cloudtrail_log_group,
+    aws_iam_role.cloudtrail_to_cloudwatch,
     aws_iam_role_policy.cloudtrail_to_cloudwatch_policy
   ]
+}
+
+# Add SSM Parameter for CloudTrail ARN for reference by other resources
+resource "aws_ssm_parameter" "cloudtrail_arn" {
+  name  = "/clixx/cloudtrail/arn"
+  type  = "String"
+  value = aws_cloudtrail.clixx_trail.arn
+  
+  tags = merge(
+    var.common_tags,
+    {
+      Name = "clixx-cloudtrail-arn"
+    },
+    local.custom_tags
+  )
+}
+
+# Outputs to help with debugging
+output "cloudtrail_arn" {
+  description = "ARN of the CloudTrail"
+  value       = aws_cloudtrail.clixx_trail.arn
+}
+
+output "cloudtrail_log_group" {
+  description = "CloudWatch Log Group for CloudTrail"
+  value       = aws_cloudwatch_log_group.cloudtrail_log_group.name
+}
+
+output "cloudtrail_s3_bucket" {
+  description = "S3 bucket for CloudTrail logs"
+  value       = aws_s3_bucket.clixx_cloudtrail_logs.bucket
 }
