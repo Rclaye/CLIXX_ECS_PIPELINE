@@ -6,7 +6,7 @@ pipeline {
         VERSION = "1.0.${BUILD_NUMBER}"
         TERRAFORM_DIR = "instances"
         PACKER_DIR = "images"
-        ECR_IMAGE_TAG = "latest"  # Use latest from Docker pipeline
+        ECR_IMAGE_TAG = "latest"  // Use latest from Docker pipeline
         AWS_REGION = "us-east-1"
         DEV_ACCOUNT = "924305315126"
     }
@@ -188,14 +188,14 @@ Console: ${BUILD_URL}console"""
                         slackSend(
                             channel: '#stackjenkins',
                             color: '#E74C3C',
-                            message: "🗑️ DESTROY APPROVED by ${env.RUNNER}"
+                            message: "DESTROY APPROVED by ${env.RUNNER}"
                         )
                     } catch(err) {
                         destroyInfra = false
                         slackSend(
                             channel: '#stackjenkins',
                             color: '#2ECC71',
-                            message: "✅ Infrastructure remains deployed"
+                            message: "Infrastructure remains deployed"
                         )
                     }
                 } else {
@@ -203,7 +203,7 @@ Console: ${BUILD_URL}console"""
                     slackSend(
                         channel: '#stackjenkins',
                         color: '#C0392B',
-                        message: "⚠️ PIPELINE FAILED - Auto cleanup triggered"
+                        message: "PIPELINE FAILED - Auto cleanup triggered"
                     )
                 }
 
@@ -216,7 +216,6 @@ Console: ${BUILD_URL}console"""
                                 cd ${TERRAFORM_DIR}
                                 
                                 echo "Scaling down ECS service to 0..."
-                                # Get cluster and service names from Terraform state
                                 ECS_CLUSTER=\$(terraform output -raw ecs_cluster_name 2>/dev/null || echo "")
                                 ECS_SERVICE=\$(terraform output -raw ecs_service_name 2>/dev/null || echo "")
                                 
@@ -241,13 +240,13 @@ Console: ${BUILD_URL}console"""
                             slackSend(
                                 channel: '#stackjenkins',
                                 color: '#9B59B6',
-                                message: "✅ TERRAFORM DESTROY SUCCESSFUL"
+                                message: "TERRAFORM DESTROY SUCCESSFUL"
                             )
                         } catch (e) {
                             slackSend(
                                 channel: '#stackjenkins',
                                 color: '#C0392B',
-                                message: "❌ TERRAFORM DESTROY FAILED - Manual cleanup required"
+                                message: "TERRAFORM DESTROY FAILED - Manual cleanup required"
                             )
                             throw e
                         }
