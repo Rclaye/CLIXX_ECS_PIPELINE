@@ -12,6 +12,22 @@ resource "aws_ecs_cluster" "clixx_cluster" {
   })
 }
 
+# Data source for ECS-optimized AMI
+data "aws_ami" "ecs_optimized" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["amzn2-ami-ecs-hvm-*-x86_64-ebs"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
 # Data source for ECR repository (from your Docker pipeline)
 data "aws_ecr_repository" "clixx_repo" {
   name = "clixx-repository2"
@@ -314,11 +330,13 @@ resource "aws_ecs_service" "clixx_service" {
   })
 }
 
-# Outputs
+# Outputs (keep only these in ecs.tf)
 output "ecs_cluster_name" {
-  value = aws_ecs_cluster.clixx_cluster.name
+  description = "Name of the ECS cluster"
+  value       = aws_ecs_cluster.clixx_cluster.name
 }
 
 output "ecs_service_name" {
-  value = aws_ecs_service.clixx_service.name
+  description = "Name of the ECS service"
+  value       = aws_ecs_service.clixx_service.name
 }

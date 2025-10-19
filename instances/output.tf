@@ -383,5 +383,5 @@ output "ecs_cluster_arn" {
 
 output "ecs_task_definition_arn" {
   description = "ARN of the ECS task definition"
-  value       = aws_ecs_task_definition.clixx_task_definition.arn
+  value       = aws_ecs_task_definition.clixx_task.arn
 }
