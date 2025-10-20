@@ -1,6 +1,6 @@
 # ECS Cluster
 resource "aws_ecs_cluster" "clixx_cluster" {
-  name = "clixx-ecs-cluster"
+  name = "clixx-cluster-rc"
   
   setting {
     name  = "containerInsights"
@@ -8,7 +8,7 @@ resource "aws_ecs_cluster" "clixx_cluster" {
   }
   
   tags = merge(var.common_tags, {
-    Name = "clixx-ecs-cluster"
+    Name = "clixx-cluster-rc"
   })
 }
 

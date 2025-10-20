@@ -1,41 +1,35 @@
 #!/bin/bash
 set -e
 
-# Configure ECS agent
+# Log everything
+exec > >(tee /var/log/user-data.log|logger -t user-data -s 2>/dev/console) 2>&1
+
+echo "=== Starting ECS Instance Configuration ==="
+
+# Configure ECS cluster name
 echo "ECS_CLUSTER=${ECS_CLUSTER_NAME}" >> /etc/ecs/ecs.config
 echo "ECS_ENABLE_TASK_IAM_ROLE=true" >> /etc/ecs/ecs.config
 echo "ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true" >> /etc/ecs/ecs.config
 
-# Start ECS agent
+# Start services
 systemctl enable --now ecs
 systemctl enable --now amazon-ssm-agent
 
-# Install CloudWatch agent
-yum install -y amazon-cloudwatch-agent
+# Wait for ECS agent to be ready
+echo "=== Waiting for ECS agent to start ==="
+sleep 10
 
-# Configure CloudWatch
-cat > /opt/aws/amazon-cloudwatch-agent/etc/config.json <<'EOF'
-{
-  "logs": {
-    "logs_collected": {
-      "files": {
-        "collect_list": [
-          {
-            "file_path": "/var/log/ecs/ecs-agent.log",
-            "log_group_name": "/aws/ecs/agent",
-            "log_stream_name": "{instance_id}"
-          }
-        ]
-      }
-    }
-  }
-}
-EOF
+# Verify ECS agent is running
+if systemctl is-active --quiet ecs; then
+    echo "=== ECS agent is running ==="
+else
+    echo "=== ERROR: ECS agent failed to start ==="
+    systemctl status ecs
+    exit 1
+fi
 
-/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
-  -a fetch-config \
-  -m ec2 \
-  -s \
-  -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
+# Display configuration
+echo "=== ECS Configuration ==="
+cat /etc/ecs/ecs.config
 
-echo "ECS instance setup complete"
+echo "=== ECS Instance Configuration Complete ==="
