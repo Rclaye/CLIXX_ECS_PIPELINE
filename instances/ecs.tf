@@ -28,7 +28,7 @@ data "aws_ami" "ecs_optimized" {
   }
 }
 
-# Data source for ECR repository (from your Docker pipeline)
+# Data source for ECR repository
 data "aws_ecr_repository" "clixx_repo" {
   name = "clixx-repository2"
 }
@@ -62,6 +62,11 @@ resource "aws_iam_role_policy_attachment" "ecs_instance_role_policy" {
 resource "aws_iam_role_policy_attachment" "ecs_ssm_policy" {
   role       = aws_iam_role.ecs_instance_role.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_cloudwatch_policy" {
+  role       = aws_iam_role.ecs_instance_role.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess"
 }
 
 # Create IAM Instance Profile
@@ -110,6 +115,11 @@ resource "aws_launch_template" "ecs_launch_template" {
     })
   }
 
+  # CRITICAL: Force new launch template when IAM profile changes
+  lifecycle {
+    create_before_destroy = true
+  }
+
   depends_on = [
     aws_iam_instance_profile.ecs_instance_profile
   ]
@@ -117,17 +127,17 @@ resource "aws_launch_template" "ecs_launch_template" {
 
 # Auto Scaling Group
 resource "aws_autoscaling_group" "ecs_asg" {
-  name                = "clixx-ecs-asg"
-  vpc_zone_identifier = aws_subnet.private_app[*].id
-  target_group_arns   = [aws_lb_target_group.clixx_tg.arn]
-  health_check_type   = "ELB"
+  name                      = "clixx-ecs-asg"
+  vpc_zone_identifier       = aws_subnet.private_app[*].id
+  target_group_arns         = [aws_lb_target_group.clixx_tg.arn]
+  health_check_type         = "ELB"
   health_check_grace_period = 300
   
   min_size         = var.min_size
   max_size         = var.max_size
   desired_capacity = var.desired_capacity
 
-  protect_from_scale_in = true
+  protect_from_scale_in = false  # CHANGED: Allow replacement
 
   launch_template {
     id      = aws_launch_template.ecs_launch_template.id
@@ -145,9 +155,18 @@ resource "aws_autoscaling_group" "ecs_asg" {
     value               = "clixx-ecs-instance"
     propagate_at_launch = true
   }
+
+  # CRITICAL: Force instance refresh when launch template changes
+  instance_refresh {
+    strategy = "Rolling"
+    preferences {
+      min_healthy_percentage = 0
+    }
+  }
   
   lifecycle {
-    ignore_changes = [desired_capacity]
+    ignore_changes        = [desired_capacity]
+    create_before_destroy = true
   }
   
   depends_on = [
@@ -162,7 +181,7 @@ resource "aws_ecs_capacity_provider" "clixx_capacity_provider" {
 
   auto_scaling_group_provider {
     auto_scaling_group_arn         = aws_autoscaling_group.ecs_asg.arn
-    managed_termination_protection = "ENABLED"
+    managed_termination_protection = "DISABLED"  # CHANGED: Allow termination
 
     managed_scaling {
       maximum_scaling_step_size = 1000
@@ -220,7 +239,7 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution_policy" {
 
 # CloudWatch Log Group
 resource "aws_cloudwatch_log_group" "ecs_logs" {
-  name              = "/ecs/clixx-app"
+  name              = "/ecs/clixx-container-logs"
   retention_in_days = 30
   
   tags = merge(var.common_tags, {
@@ -331,7 +350,7 @@ resource "aws_ecs_service" "clixx_service" {
   })
 }
 
-# Outputs (keep only these in ecs.tf)
+# Outputs
 output "ecs_cluster_name" {
   description = "Name of the ECS cluster"
   value       = aws_ecs_cluster.clixx_cluster.name
