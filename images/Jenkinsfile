@@ -40,13 +40,7 @@ pipeline {
                 expression { env.DEPLOY == 'Apply' }
             }
             steps {
-                slackSend(
-                    channel: '#stackjenkins',
-                    color: '#FFFF01',
-                    message: """🔨 AMI BUILD STARTING
-User: ${env.RUNNER}
-Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
-                )
+                echo "🔨 AMI BUILD STARTING - User: ${env.RUNNER}"
                 script {
                     try {
                         def packerAmiName = "clixx-ecs-ami-${BUILD_NUMBER}"
@@ -73,27 +67,14 @@ Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
             }
             post {
                 success {
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#2ECC71',
-                        message: """✅ AMI BUILD SUCCESS
-User: ${env.RUNNER}
-Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
-AMI ID: ${env.AMI_ID}"""
-                    )
+                    echo "✅ AMI BUILD SUCCESS - AMI ID: ${env.AMI_ID}"
                 }
             }
         }
 
         stage('🔧 Prepare Infrastructure') {
             steps {
-                slackSend(
-                    channel: '#stackjenkins',
-                    color: '#3498DB',
-                    message: """🔧 INFRASTRUCTURE PREPARATION
-Status: Started
-User: ${env.RUNNER}"""
-                )
+                echo "🔧 INFRASTRUCTURE PREPARATION - User: ${env.RUNNER}"
                 sh """
                     cd ${TERRAFORM_DIR}
                     terraform init -migrate-state
@@ -104,13 +85,7 @@ User: ${env.RUNNER}"""
         stage('📋 Plan Deployment') {
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#F39C12',
-                        message: """📋 DEPLOYMENT PLANNING
-Status: Started
-User: ${env.RUNNER}"""
-                    )
+                    echo "📋 DEPLOYMENT PLANNING - User: ${env.RUNNER}"
                     sh """
                         cd ${TERRAFORM_DIR}
                         terraform plan \
@@ -127,13 +102,7 @@ User: ${env.RUNNER}"""
         stage('🚀 Deploy Infrastructure') {
             steps {
                 withCredentials([file(credentialsId: 'clixxx-tfvars', variable: 'TFVARS_FILE')]) {
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#2ECC71',
-                        message: """🚀 DEPLOYING INFRASTRUCTURE
-Status: Started
-User: ${env.RUNNER}"""
-                    )
+                    echo "🚀 DEPLOYING INFRASTRUCTURE - User: ${env.RUNNER}"
                     sh """
                         cd ${TERRAFORM_DIR}
                         terraform apply -input=false tfplan
@@ -142,26 +111,16 @@ User: ${env.RUNNER}"""
             }
             post {
                 success {
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#2ECC71',
-                        message: """✅ DEPLOYMENT SUCCESS
+                    echo """✅ DEPLOYMENT SUCCESS
 All ECS resources deployed successfully!
 User: ${env.RUNNER}
-Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
-Console: ${BUILD_URL}console"""
-                    )
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 }
                 failure {
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#E74C3C',
-                        message: """❌ DEPLOYMENT FAILED
+                    echo """❌ DEPLOYMENT FAILED
 Infrastructure deployment failed.
 User: ${env.RUNNER}
-Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]
-Console: ${BUILD_URL}console"""
-                    )
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 }
             }
         }
@@ -185,26 +144,14 @@ Console: ${BUILD_URL}console"""
                             ]
                         )
                         destroyInfra = true
-                        slackSend(
-                            channel: '#stackjenkins',
-                            color: '#E74C3C',
-                            message: "🗑️ DESTROY APPROVED by ${env.RUNNER}"
-                        )
+                        echo "🗑️ DESTROY APPROVED by ${env.RUNNER}"
                     } catch(err) {
                         destroyInfra = false
-                        slackSend(
-                            channel: '#stackjenkins',
-                            color: '#2ECC71',
-                            message: "✅ Infrastructure remains deployed"
-                        )
+                        echo "✅ Infrastructure remains deployed"
                     }
                 } else {
                     destroyInfra = true
-                    slackSend(
-                        channel: '#stackjenkins',
-                        color: '#C0392B',
-                        message: "⚠️ PIPELINE FAILED - Auto cleanup triggered"
-                    )
+                    echo "⚠️ PIPELINE FAILED - Auto cleanup triggered"
                 }
 
                 if (destroyInfra) {
@@ -237,17 +184,9 @@ Console: ${BUILD_URL}console"""
                                   -var-file="\$TFVARS_FILE" \
                                   -auto-approve
                             """
-                            slackSend(
-                                channel: '#stackjenkins',
-                                color: '#9B59B6',
-                                message: "✅ INFRASTRUCTURE DESTROYED SUCCESSFULLY"
-                            )
+                            echo "✅ INFRASTRUCTURE DESTROYED SUCCESSFULLY"
                         } catch (e) {
-                            slackSend(
-                                channel: '#stackjenkins',
-                                color: '#C0392B',
-                                message: "❌ DESTROY FAILED - Manual cleanup required"
-                            )
+                            echo "❌ DESTROY FAILED - Manual cleanup required"
                             throw e
                         }
                     }
