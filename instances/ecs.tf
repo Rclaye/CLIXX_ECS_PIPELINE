@@ -84,7 +84,7 @@ resource "aws_launch_template" "ecs_launch_template" {
   }
 
   iam_instance_profile {
-    name = aws_iam_instance_profile.ecs_instance_profile.name
+    arn = aws_iam_instance_profile.ecs_instance_profile.arn
   }
   
   block_device_mappings {
@@ -273,6 +273,7 @@ resource "aws_ecs_task_definition" "clixx_task" {
         "awslogs-group"         = aws_cloudwatch_log_group.ecs_logs.name
         "awslogs-region"        = var.aws_region
         "awslogs-stream-prefix" = "ecs"
+        "awslogs-create-group"  = "true"
       }
     }
   }])
