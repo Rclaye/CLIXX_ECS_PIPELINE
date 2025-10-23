@@ -1,11 +1,11 @@
-# CloudTrail configuration for API activity monitoring
+# CloudTrail configuration for API activity monitoring - FIXED
 
 # Data source for current AWS account information
 data "aws_caller_identity" "current" {}
 
 # S3 Bucket for CloudTrail logs with proper security settings
 resource "aws_s3_bucket" "clixx_cloudtrail_logs" {
-  bucket = "clixx-cloudtrail-logs-${data.aws_caller_identity.current.account_id}"
+  bucket        = "clixx-cloudtrail-logs-${data.aws_caller_identity.current.account_id}"
   force_destroy = true  # Set to false in production
 
   tags = merge(
@@ -25,6 +25,17 @@ resource "aws_s3_bucket_public_access_block" "cloudtrail_block_public_access" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+}
+
+# Enable S3 bucket encryption
+resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail_encryption" {
+  bucket = aws_s3_bucket.clixx_cloudtrail_logs.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
 }
 
 # Bucket policy to allow CloudTrail to write logs
@@ -59,26 +70,16 @@ resource "aws_s3_bucket_policy" "cloudtrail_bucket_policy" {
     ]
   })
 
-  depends_on = [aws_s3_bucket_public_access_block.cloudtrail_block_public_access]
+  depends_on = [
+    aws_s3_bucket_public_access_block.cloudtrail_block_public_access,
+    aws_s3_bucket_server_side_encryption_configuration.cloudtrail_encryption
+  ]
 }
 
-# Enable S3 bucket encryption
-resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail_encryption" {
-  bucket = aws_s3_bucket.clixx_cloudtrail_logs.id
-
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
-}
-
-# Create CloudWatch Log Group for CloudTrail without KMS encryption initially
+# Create CloudWatch Log Group for CloudTrail - FIXED
 resource "aws_cloudwatch_log_group" "cloudtrail_log_group" {
   name              = "/aws/cloudtrail/clixx-trail"
   retention_in_days = 90
-  # Initially disable KMS encryption - add it back later after successful deployment
-  # kms_key_id        = aws_kms_key.clixx_logs_key.arn
 
   tags = merge(
     var.common_tags,
@@ -89,7 +90,7 @@ resource "aws_cloudwatch_log_group" "cloudtrail_log_group" {
   )
 }
 
-# IAM role for CloudTrail to CloudWatch Logs
+# IAM role for CloudTrail to CloudWatch Logs - FIXED
 resource "aws_iam_role" "cloudtrail_to_cloudwatch" {
   name = "cloudtrail-to-cloudwatch-role"
   
@@ -115,7 +116,7 @@ resource "aws_iam_role" "cloudtrail_to_cloudwatch" {
   )
 }
 
-# IAM policy for CloudTrail to CloudWatch Logs
+# IAM policy for CloudTrail to CloudWatch Logs - FIXED
 resource "aws_iam_role_policy" "cloudtrail_to_cloudwatch_policy" {
   name = "cloudtrail-to-cloudwatch-policy"
   role = aws_iam_role.cloudtrail_to_cloudwatch.id
@@ -128,32 +129,37 @@ resource "aws_iam_role_policy" "cloudtrail_to_cloudwatch_policy" {
         Action = [
           "logs:CreateLogStream",
           "logs:PutLogEvents",
-          "logs:DescribeLogStreams"  # Add this permission
+          "logs:DescribeLogGroups",
+          "logs:DescribeLogStreams"
         ]
-        Resource = "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
+        Resource = [
+          "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}",
+          "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
+        ]
       }
     ]
   })
 }
 
-# CloudTrail configuration - initially without KMS encryption
+# CloudTrail configuration - FIXED
 resource "aws_cloudtrail" "clixx_trail" {
   name                          = "clixx-trail"
   s3_bucket_name                = aws_s3_bucket.clixx_cloudtrail_logs.id
   include_global_service_events = true
   is_multi_region_trail         = true
   enable_log_file_validation    = true
-  # Initially disable KMS encryption - add it back later after successful deployment
-  # kms_key_id                    = aws_kms_key.cloudtrail_key.arn
   
   # Send a copy of trail events to CloudWatch Logs
-  cloud_watch_logs_group_arn    = "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
-  cloud_watch_logs_role_arn     = aws_iam_role.cloudtrail_to_cloudwatch.arn
+  cloud_watch_logs_group_arn = "${aws_cloudwatch_log_group.cloudtrail_log_group.arn}:*"
+  cloud_watch_logs_role_arn  = aws_iam_role.cloudtrail_to_cloudwatch.arn
 
-  # Record all event types
+  # Record management events only (not data events initially to reduce cost)
   event_selector {
     read_write_type           = "All"
     include_management_events = true
+    
+    # Optionally exclude KMS events to reduce noise
+    exclude_management_event_sources = ["kms.amazonaws.com"]
   }
 
   tags = merge(
@@ -166,9 +172,7 @@ resource "aws_cloudtrail" "clixx_trail" {
 
   depends_on = [
     aws_s3_bucket_policy.cloudtrail_bucket_policy,
-    aws_s3_bucket.clixx_cloudtrail_logs,
     aws_cloudwatch_log_group.cloudtrail_log_group,
-    aws_iam_role.cloudtrail_to_cloudwatch,
     aws_iam_role_policy.cloudtrail_to_cloudwatch_policy
   ]
 }
