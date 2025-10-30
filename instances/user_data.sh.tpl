@@ -18,6 +18,27 @@ yum update -y
 echo "=== Installing CloudWatch agent and tools ==="
 yum install -y amazon-cloudwatch-agent aws-cli
 
+# Verify IAM role is attached and accessible
+echo "=== Verifying IAM role access ==="
+ROLE_CHECK=0
+for i in {1..10}; do
+    if aws sts get-caller-identity --region ${AWS_REGION} 2>/dev/null; then
+        echo "✓ IAM role is accessible"
+        ROLE_CHECK=1
+        break
+    else
+        echo "Waiting for IAM role to be available... (Attempt $i/10)"
+        sleep 3
+    fi
+done
+
+if [ $ROLE_CHECK -eq 0 ]; then
+    echo "ERROR: IAM role not accessible after 30 seconds"
+    echo "Checking metadata service..."
+    curl -v http://169.254.169.254/latest/meta-data/iam/security-credentials/ || true
+    exit 1
+fi
+
 # Configure ECS
 echo "=== Configuring ECS agent ==="
 cat > /etc/ecs/ecs.config <<EOF

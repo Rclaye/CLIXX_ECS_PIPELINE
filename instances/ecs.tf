@@ -35,8 +35,7 @@ data "aws_ecr_repository" "clixx_repo" {
 
 # IAM Role for ECS Instances - FIXED
 resource "aws_iam_role" "ecs_instance_role" {
-  name = "clixx-ecs-instance-role"
-
+  name               = "clixx-ecs-instance-role"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -51,6 +50,11 @@ resource "aws_iam_role" "ecs_instance_role" {
   tags = merge(var.common_tags, {
     Name = "clixx-ecs-instance-role"
   })
+  
+  # Force recreation if needed to ensure profile is properly attached
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Attach ECS policies - FIXED with all necessary policies
@@ -128,7 +132,12 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
   name = "clixx-ecs-instance-profile"
   role = aws_iam_role.ecs_instance_role.name
   
-  # Ensure profile is ready before use
+  # Force recreation if needed
+  lifecycle {
+    create_before_destroy = true
+  }
+  
+  # Ensure profile is ready before use - add delay for IAM propagation
   depends_on = [
     aws_iam_role.ecs_instance_role,
     aws_iam_role_policy_attachment.ecs_instance_role_policy,
@@ -136,6 +145,13 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
     aws_iam_role_policy.ecs_instance_cloudwatch_policy,
     aws_iam_role_policy.ecs_instance_ecs_policy
   ]
+}
+
+# Add time delay to allow IAM profile to propagate
+resource "time_sleep" "wait_for_iam" {
+  depends_on = [aws_iam_instance_profile.ecs_instance_profile]
+  
+  create_duration = "30s"
 }
 
 # Launch Template for ECS Instances - FIXED
@@ -153,6 +169,14 @@ resource "aws_launch_template" "ecs_launch_template" {
 
   iam_instance_profile {
     arn = aws_iam_instance_profile.ecs_instance_profile.arn
+  }
+  
+  # Fix IMDS settings for IAM role access
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "optional"  # Allow both IMDSv1 and IMDSv2
+    http_put_response_hop_limit = 2
+    instance_metadata_tags      = "enabled"
   }
   
   block_device_mappings {
@@ -192,6 +216,7 @@ resource "aws_launch_template" "ecs_launch_template" {
 
   depends_on = [
     aws_iam_instance_profile.ecs_instance_profile,
+    time_sleep.wait_for_iam,
     aws_ecs_cluster.clixx_cluster
   ]
 }
