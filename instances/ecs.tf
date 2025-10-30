@@ -200,8 +200,7 @@ resource "aws_launch_template" "ecs_launch_template" {
 resource "aws_autoscaling_group" "ecs_asg" {
   name                      = "clixx-ecs-asg"
   vpc_zone_identifier       = aws_subnet.private_app[*].id
-  target_group_arns         = [aws_lb_target_group.clixx_tg.arn]
-  health_check_type         = "EC2"  # Changed from ELB to EC2 initially
+  health_check_type         = "EC2"
   health_check_grace_period = 300
   
   min_size         = var.min_size
@@ -247,7 +246,6 @@ resource "aws_autoscaling_group" "ecs_asg" {
   
   depends_on = [
     aws_launch_template.ecs_launch_template,
-    aws_lb_target_group.clixx_tg,
     aws_ecs_cluster.clixx_cluster
   ]
 }
@@ -356,7 +354,7 @@ resource "aws_cloudwatch_log_group" "ecs_logs" {
 # ECS Task Definition - FIXED
 resource "aws_ecs_task_definition" "clixx_task" {
   family                   = "clixx-app-task"
-  network_mode             = "bridge"
+  network_mode             = "awsvpc"
   requires_compatibilities = ["EC2"]
   cpu                      = "1024"
   memory                   = "3072"
@@ -388,7 +386,7 @@ resource "aws_ecs_task_definition" "clixx_task" {
     
     portMappings = [{
       containerPort = 80
-      hostPort      = 0  # Changed from 80 to 0 for dynamic port mapping
+      hostPort      = 80
       protocol      = "tcp"
     }]
     
@@ -430,6 +428,13 @@ resource "aws_ecs_service" "clixx_service" {
   task_definition     = aws_ecs_task_definition.clixx_task.arn
   desired_count       = var.desired_capacity
   scheduling_strategy = "REPLICA"
+  
+  # Network configuration required for awsvpc mode
+  network_configuration {
+    subnets          = aws_subnet.private_app[*].id
+    security_groups  = [aws_security_group.ec2_sg.id]
+    assign_public_ip = false
+  }
   
   # Ensure capacity provider is set
   capacity_provider_strategy {

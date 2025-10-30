@@ -317,7 +317,7 @@ resource "aws_lb_target_group" "clixx_tg" {
   port        = 80
   protocol    = "TCP"
   vpc_id      = aws_vpc.main.id
-  target_type = "instance"
+  target_type = "ip"  # Changed from instance to ip for awsvpc mode
 
   health_check {
     enabled             = true
