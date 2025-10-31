@@ -42,7 +42,7 @@ resource "aws_iam_role" "ecs_instance_role" {
       {
         Effect = "Allow"
         Principal = {
-          Service = "ec2.amazonaws.com"  # FIXED: Only EC2, not ECS
+          Service = "ec2.amazonaws.com"
         }
         Action = "sts:AssumeRole"
       }
@@ -70,7 +70,7 @@ resource "aws_iam_role_policy_attachment" "ecs_ssm_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
-# FIXED: Add proper CloudWatch permissions
+# FIXED: Add proper CloudWatch permissions - BROADER SCOPE
 resource "aws_iam_role_policy" "ecs_instance_cloudwatch_policy" {
   name = "ecs-instance-cloudwatch-policy"
   role = aws_iam_role.ecs_instance_role.id
@@ -84,12 +84,10 @@ resource "aws_iam_role_policy" "ecs_instance_cloudwatch_policy" {
           "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents",
-          "logs:DescribeLogStreams"
+          "logs:DescribeLogStreams",
+          "logs:DescribeLogGroups"
         ]
-        Resource = [
-          "arn:aws:logs:${var.aws_region}:*:log-group:/ecs/*",
-          "arn:aws:logs:${var.aws_region}:*:log-group:/ecs/*:*"
-        ]
+        Resource = "*"
       }
     ]
   })
@@ -152,8 +150,18 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
 # Add time delay to allow IAM profile to propagate
 resource "time_sleep" "wait_for_iam" {
   depends_on = [aws_iam_instance_profile.ecs_instance_profile]
-  
-  create_duration = "90s"  # Increased from 30s to 90s
+  create_duration = "90s"
+}
+
+# Add time delay to ensure NAT gateways are fully operational
+resource "time_sleep" "wait_for_network" {
+  depends_on = [
+    aws_nat_gateway.nat_gw,
+    aws_route_table.private_rt,
+    aws_route_table_association.private_app_rta,
+    aws_route.private_nat_route
+  ]
+  create_duration = "120s"
 }
 
 # Launch Template for ECS Instances - FIXED
@@ -174,7 +182,7 @@ resource "aws_launch_template" "ecs_launch_template" {
   # Fix IMDS settings for IAM role access
   metadata_options {
     http_endpoint               = "enabled"
-    http_tokens                 = "optional"  # Allow both IMDSv1 and IMDSv2
+    http_tokens                 = "required"
     http_put_response_hop_limit = 2
     instance_metadata_tags      = "enabled"
   }
@@ -263,7 +271,7 @@ resource "aws_autoscaling_group" "ecs_asg" {
   instance_refresh {
     strategy = "Rolling"
     preferences {
-      min_healthy_percentage = 50  # Changed from 0 to 50
+      min_healthy_percentage = 50
     }
   }
   
@@ -274,7 +282,8 @@ resource "aws_autoscaling_group" "ecs_asg" {
   
   depends_on = [
     aws_launch_template.ecs_launch_template,
-    aws_ecs_cluster.clixx_cluster
+    aws_ecs_cluster.clixx_cluster,
+    time_sleep.wait_for_network
   ]
 }
 
@@ -291,7 +300,7 @@ resource "aws_ecs_capacity_provider" "clixx_capacity_provider" {
       minimum_scaling_step_size = 1
       status                    = "ENABLED"
       target_capacity           = 100
-      instance_warmup_period    = 300  # Added warmup period
+      instance_warmup_period    = 300
     }
   }
 
@@ -384,8 +393,8 @@ resource "aws_ecs_task_definition" "clixx_task" {
   family                   = "clixx-app-task"
   network_mode             = "awsvpc"
   requires_compatibilities = ["EC2"]
-  cpu                      = "512"    # Reduced to leave room for agent
-  memory                   = "1536"   # Reduced - you only have 1978 MB total
+  cpu                      = "256"
+  memory                   = "512"
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
   
   container_definitions = jsonencode([{
@@ -412,7 +421,6 @@ resource "aws_ecs_task_definition" "clixx_task" {
       }
     ]
     
-    # CRITICAL: awsvpc mode doesn't use hostPort
     portMappings = [{
       containerPort = 80
       protocol      = "tcp"
@@ -429,7 +437,7 @@ resource "aws_ecs_task_definition" "clixx_task" {
     
     # Add health check
     healthCheck = {
-      command     = ["CMD-SHELL", "curl -f http://localhost/health.php || exit 1"]
+      command     = ["CMD-SHELL", "curl -f http://localhost/ || exit 1"]
       interval    = 30
       timeout     = 5
       retries     = 3
@@ -453,7 +461,7 @@ resource "aws_ecs_task_definition" "clixx_task" {
 resource "aws_security_group" "ecs_instance_sg" {
   name_prefix = "clixx-ecs-instance-"
   description = "Security group for ECS EC2 instances"
-  vpc_id      = aws_vpc.main.id  # Changed from aws_vpc.clixx_vpc
+  vpc_id      = aws_vpc.main.id
 
   # Allow SSH access from bastion
   ingress {
@@ -497,7 +505,7 @@ resource "aws_security_group" "ecs_instance_sg" {
 resource "aws_security_group" "ecs_tasks_sg" {
   name_prefix = "clixx-ecs-tasks-"
   description = "Security group for ECS tasks in awsvpc mode"
-  vpc_id      = aws_vpc.main.id  # Changed from aws_vpc.clixx_vpc
+  vpc_id      = aws_vpc.main.id
 
   ingress {
     description = "Allow traffic from NLB"
@@ -563,19 +571,13 @@ resource "aws_ecs_service" "clixx_service" {
   task_definition     = aws_ecs_task_definition.clixx_task.arn
   desired_count       = var.desired_capacity
   scheduling_strategy = "REPLICA"
+  launch_type         = "EC2"
   
   # CRITICAL: Network configuration for awsvpc mode
   network_configuration {
     subnets          = aws_subnet.private_app[*].id
     security_groups  = [aws_security_group.ecs_tasks_sg.id]  # Use task-specific SG
     assign_public_ip = false
-  }
-  
-  # Ensure capacity provider is set
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.clixx_capacity_provider.name
-    weight            = 100
-    base              = 1
   }
   
   load_balancer {
@@ -601,7 +603,6 @@ resource "aws_ecs_service" "clixx_service" {
   depends_on = [
     aws_ecs_task_definition.clixx_task,
     aws_lb_target_group.clixx_tg,
-    aws_ecs_cluster_capacity_providers.clixx_cluster_cp,
     aws_autoscaling_group.ecs_asg,
     aws_iam_role_policy.ecs_task_execution_logs_policy,
     aws_security_group.ecs_tasks_sg

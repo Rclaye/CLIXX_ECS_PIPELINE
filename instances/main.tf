@@ -324,13 +324,13 @@ resource "aws_lb_target_group" "clixx_tg" {
   health_check {
     enabled             = true
     protocol            = "HTTP"
-    path                = "/health.php"
+    path                = "/"  # CHANGED from /health.php to /
     port                = "traffic-port"
     healthy_threshold   = 3
     unhealthy_threshold = 3
     timeout             = 6
     interval            = 30
-    matcher             = "200"
+    matcher             = "200-302"  # ADDED: Allow redirects
   }
 
   tags = merge(
