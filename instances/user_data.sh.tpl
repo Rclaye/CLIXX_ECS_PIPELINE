@@ -10,6 +10,16 @@ echo "Instance ID: $(curl -s http://169.254.169.254/latest/meta-data/instance-id
 echo "Region: ${AWS_REGION}"
 echo "Cluster: ${ECS_CLUSTER_NAME}"
 
+# NEW: Network diagnostics
+echo "=== Network Diagnostics ==="
+echo "Default route:"
+ip route | grep default || echo "No default route found!"
+echo "DNS configuration:"
+cat /etc/resolv.conf
+echo "Testing internet connectivity:"
+ping -c 3 8.8.8.8 || echo "Cannot reach internet via ICMP"
+curl -s --max-time 5 https://www.amazon.com > /dev/null && echo "✓ HTTPS connectivity OK" || echo "✗ HTTPS connectivity FAILED"
+
 # CRITICAL: Wait for IAM role to be fully attached
 echo "=== Waiting for IAM role to be available ==="
 MAX_ATTEMPTS=30
@@ -21,6 +31,9 @@ while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
         # Verify we can actually get credentials
         if curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/$ROLE_NAME | grep -q "AccessKeyId"; then
             echo "✓ IAM credentials are accessible"
+            # NEW: Display credentials info (not the actual credentials)
+            echo "Credential details:"
+            curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/$ROLE_NAME | jq -r '.Code, .Type, .LastUpdated' || echo "Credentials exist but jq not available"
             break
         fi
     fi
@@ -31,12 +44,21 @@ done
 
 if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
     echo "ERROR: IAM role not available after 60 seconds"
+    echo "IMDS endpoint status:"
+    curl -v http://169.254.169.254/latest/meta-data/ 2>&1 | head -20
     exit 1
 fi
 
-# Update system (quickly)
+# Update system (with timeout and retry logic)
 echo "=== Updating system packages ==="
-yum update -y aws-cli amazon-ssm-agent
+# NEW: Configure yum timeout and retry
+echo "timeout=10" >> /etc/yum.conf
+echo "retries=3" >> /etc/yum.conf
+
+yum update -y aws-cli amazon-ssm-agent 2>&1 || {
+    echo "WARNING: yum update failed, but continuing..."
+    echo "This may be due to temporary network issues"
+}
 
 # Configure ECS BEFORE starting the agent
 echo "=== Configuring ECS agent ==="
@@ -46,6 +68,8 @@ ECS_ENABLE_TASK_IAM_ROLE=true
 ECS_AVAILABLE_LOGGING_DRIVERS=["json-file","awslogs"]
 ECS_AWSVPC_BLOCK_IMDS=false
 AWS_DEFAULT_REGION=${AWS_REGION}
+ECS_ENABLE_CONTAINER_METADATA=true
+ECS_LOGLEVEL=debug
 EOF
 
 # Display configuration
@@ -147,43 +171,6 @@ cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<EOF
           {
             "file_path": "/var/log/ecs/ecs-agent.log",
             "log_group_name": "/ecs/cluster/${ECS_CLUSTER_NAME}",
-            "log_stream_name": "{instance_id}/ecs-agent"
-          },
-          {
-            "file_path": "/var/log/ecs/ecs-init.log",
-            "log_group_name": "/ecs/cluster/${ECS_CLUSTER_NAME}",
-            "log_stream_name": "{instance_id}/ecs-init"
-          },
-          {
-            "file_path": "/var/log/user-data.log",
-            "log_group_name": "/ecs/cluster/${ECS_CLUSTER_NAME}",
-            "log_stream_name": "{instance_id}/user-data"
-          }
-        ]
-      }
-    }
-  }
-}
-EOF
-
-# Start CloudWatch agent
-echo "=== Starting CloudWatch agent ==="
-/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
-    -a start \
-    -m ec2 \
-    -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json || true
-
-echo "=== ECS Instance Configuration Complete ==="
-echo "Date: $(date)"
-
-# Final verification
-if systemctl is-active --quiet ecs && systemctl is-active --quiet amazon-ssm-agent; then
-    echo "=== All services running successfully ==="
-else
-    echo "=== WARNING: Some services may not be running ==="
-    systemctl status ecs --no-pager || true
-    systemctl status amazon-ssm-agent --no-pager || true
-fi
             "log_stream_name": "{instance_id}/ecs-agent"
           },
           {

@@ -38,13 +38,15 @@ resource "aws_iam_role" "ecs_instance_role" {
   name               = "clixx-ecs-instance-role"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Action = "sts:AssumeRole"
-      Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          Service = "ec2.amazonaws.com"  # FIXED: Only EC2, not ECS
+        }
+        Action = "sts:AssumeRole"
       }
-    }]
+    ]
   })
 
   tags = merge(var.common_tags, {
