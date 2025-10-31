@@ -149,8 +149,14 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
 
 # Add time delay to allow IAM profile to propagate
 resource "time_sleep" "wait_for_iam" {
-  depends_on = [aws_iam_instance_profile.ecs_instance_profile]
-  create_duration = "90s"
+  depends_on = [
+    aws_iam_instance_profile.ecs_instance_profile,
+    aws_iam_role_policy_attachment.ecs_instance_role_policy,
+    aws_iam_role_policy_attachment.ecs_ssm_policy,
+    aws_iam_role_policy.ecs_instance_cloudwatch_policy,
+    aws_iam_role_policy.ecs_instance_ecs_policy
+  ]
+  create_duration = "120s"
 }
 
 # Add time delay to ensure NAT gateways are fully operational
@@ -421,6 +427,7 @@ resource "aws_ecs_task_definition" "clixx_task" {
       }
     ]
     
+    # CRITICAL: awsvpc mode doesn't use hostPort
     portMappings = [{
       containerPort = 80
       protocol      = "tcp"
@@ -507,12 +514,22 @@ resource "aws_security_group" "ecs_tasks_sg" {
   description = "Security group for ECS tasks in awsvpc mode"
   vpc_id      = aws_vpc.main.id
 
+  # Allow traffic from NLB subnets (NLB doesn't have security groups)
   ingress {
-    description = "Allow traffic from NLB"
+    description = "Allow traffic from public subnets (NLB)"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]  # NLB preserves client IP
+    cidr_blocks = [for subnet in aws_subnet.public : subnet.cidr_block]
+  }
+  
+  # Also allow from VPC CIDR for internal communication
+  ingress {
+    description = "Allow traffic from VPC"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
   }
 
   # Allow tasks to communicate with RDS
@@ -569,11 +586,12 @@ resource "aws_ecs_service" "clixx_service" {
   name                = "clixx-app-service"
   cluster             = aws_ecs_cluster.clixx_cluster.id
   task_definition     = aws_ecs_task_definition.clixx_task.arn
-  desired_count       = var.desired_capacity
+  desired_count       = 1  # Start with 1 task for debugging
   scheduling_strategy = "REPLICA"
   launch_type         = "EC2"
   
-  # CRITICAL: Network configuration for awsvpc mode
+  # Wait for service stability before declaring success
+  wait_for_steady_state = true  # CRITICAL: Network configuration for awsvpc mode
   network_configuration {
     subnets          = aws_subnet.private_app[*].id
     security_groups  = [aws_security_group.ecs_tasks_sg.id]  # Use task-specific SG
