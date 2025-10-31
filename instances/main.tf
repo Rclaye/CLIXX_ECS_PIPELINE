@@ -311,13 +311,15 @@ resource "aws_lb" "clixx_nlb" {
   depends_on = [aws_subnet.public]
 }
 
-# Target group for NLB
+# Target group for NLB - UPDATED for awsvpc mode
 resource "aws_lb_target_group" "clixx_tg" {
   name        = "clixx-target-group"
   port        = 80
   protocol    = "TCP"
   vpc_id      = aws_vpc.main.id
-  target_type = "ip"  # Changed from instance to ip for awsvpc mode
+  target_type = "ip"  # CRITICAL: Changed from instance to ip for awsvpc mode
+  
+  deregistration_delay = 30
 
   health_check {
     enabled             = true
@@ -328,6 +330,7 @@ resource "aws_lb_target_group" "clixx_tg" {
     unhealthy_threshold = 3
     timeout             = 6
     interval            = 30
+    matcher             = "200"
   }
 
   tags = merge(

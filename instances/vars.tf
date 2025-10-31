@@ -184,6 +184,7 @@ variable "ec2_ami" {
 variable "ecs_ami_id" {
   description = "AMI ID for ECS instances (from Packer)"
   type        = string
+  default     = ""  # Will fallback to AWS ECS-optimized AMI
 }
 
 variable "ecr_image_tag" {

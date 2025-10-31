@@ -10,45 +10,42 @@ echo "Instance ID: $(curl -s http://169.254.169.254/latest/meta-data/instance-id
 echo "Region: ${AWS_REGION}"
 echo "Cluster: ${ECS_CLUSTER_NAME}"
 
-# Update system
-echo "=== Updating system packages ==="
-yum update -y
-
-# Install CloudWatch agent and other tools
-echo "=== Installing CloudWatch agent and tools ==="
-yum install -y amazon-cloudwatch-agent aws-cli
-
-# Verify IAM role is attached and accessible
-echo "=== Verifying IAM role access ==="
-ROLE_CHECK=0
-for i in {1..10}; do
-    if aws sts get-caller-identity --region ${AWS_REGION} 2>/dev/null; then
-        echo "✓ IAM role is accessible"
-        ROLE_CHECK=1
-        break
-    else
-        echo "Waiting for IAM role to be available... (Attempt $i/10)"
-        sleep 3
+# CRITICAL: Wait for IAM role to be fully attached
+echo "=== Waiting for IAM role to be available ==="
+MAX_ATTEMPTS=30
+ATTEMPT=0
+while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+    ROLE_NAME=$(curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/)
+    if [ ! -z "$ROLE_NAME" ]; then
+        echo "✓ IAM role found: $ROLE_NAME"
+        # Verify we can actually get credentials
+        if curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/$ROLE_NAME | grep -q "AccessKeyId"; then
+            echo "✓ IAM credentials are accessible"
+            break
+        fi
     fi
+    echo "Waiting for IAM role... attempt $((ATTEMPT+1))/$MAX_ATTEMPTS"
+    sleep 2
+    ATTEMPT=$((ATTEMPT+1))
 done
 
-if [ $ROLE_CHECK -eq 0 ]; then
-    echo "ERROR: IAM role not accessible after 30 seconds"
-    echo "Checking metadata service..."
-    curl -v http://169.254.169.254/latest/meta-data/iam/security-credentials/ || true
+if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+    echo "ERROR: IAM role not available after 60 seconds"
     exit 1
 fi
 
-# Configure ECS
+# Update system (quickly)
+echo "=== Updating system packages ==="
+yum update -y aws-cli amazon-ssm-agent
+
+# Configure ECS BEFORE starting the agent
 echo "=== Configuring ECS agent ==="
 cat > /etc/ecs/ecs.config <<EOF
 ECS_CLUSTER=${ECS_CLUSTER_NAME}
 ECS_ENABLE_TASK_IAM_ROLE=true
-ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true
 ECS_AVAILABLE_LOGGING_DRIVERS=["json-file","awslogs"]
-ECS_ENABLE_CONTAINER_METADATA=true
-ECS_CONTAINER_INSTANCE_PROPAGATE_TAGS_FROM=ec2_instance
-ECS_ENABLE_SPOT_INSTANCE_DRAINING=true
+ECS_AWSVPC_BLOCK_IMDS=false
+AWS_DEFAULT_REGION=${AWS_REGION}
 EOF
 
 # Display configuration
@@ -58,13 +55,19 @@ cat /etc/ecs/ecs.config
 # Stop ECS agent if running (to apply new config)
 echo "=== Restarting ECS agent with new configuration ==="
 if systemctl is-active --quiet ecs; then
+    echo "Stopping existing ECS agent..."
     systemctl stop ecs
     sleep 5
 fi
 
-# Start ECS agent
+# Start ECS agent (non-blocking)
+echo "=== Starting ECS agent ==="
 systemctl enable ecs
-systemctl start ecs
+systemctl start ecs &
+ECS_START_PID=$!
+
+echo "Waiting for ECS agent to initialize (PID: $ECS_START_PID)..."
+sleep 10
 
 # Start SSM agent
 echo "=== Starting SSM agent ==="
@@ -144,6 +147,43 @@ cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<EOF
           {
             "file_path": "/var/log/ecs/ecs-agent.log",
             "log_group_name": "/ecs/cluster/${ECS_CLUSTER_NAME}",
+            "log_stream_name": "{instance_id}/ecs-agent"
+          },
+          {
+            "file_path": "/var/log/ecs/ecs-init.log",
+            "log_group_name": "/ecs/cluster/${ECS_CLUSTER_NAME}",
+            "log_stream_name": "{instance_id}/ecs-init"
+          },
+          {
+            "file_path": "/var/log/user-data.log",
+            "log_group_name": "/ecs/cluster/${ECS_CLUSTER_NAME}",
+            "log_stream_name": "{instance_id}/user-data"
+          }
+        ]
+      }
+    }
+  }
+}
+EOF
+
+# Start CloudWatch agent
+echo "=== Starting CloudWatch agent ==="
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+    -a start \
+    -m ec2 \
+    -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json || true
+
+echo "=== ECS Instance Configuration Complete ==="
+echo "Date: $(date)"
+
+# Final verification
+if systemctl is-active --quiet ecs && systemctl is-active --quiet amazon-ssm-agent; then
+    echo "=== All services running successfully ==="
+else
+    echo "=== WARNING: Some services may not be running ==="
+    systemctl status ecs --no-pager || true
+    systemctl status amazon-ssm-agent --no-pager || true
+fi
             "log_stream_name": "{instance_id}/ecs-agent"
           },
           {

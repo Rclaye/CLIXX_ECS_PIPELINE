@@ -161,15 +161,13 @@ resource "aws_launch_template" "ecs_launch_template" {
   instance_type = var.ec2_instance_type
   key_name      = var.private_key_name
 
-  vpc_security_group_ids = [aws_security_group.ec2_sg.id]
-
-  monitoring {
-    enabled = true
-  }
-
+  # CRITICAL FIX: Use name instead of ARN for instance profile
   iam_instance_profile {
-    arn = aws_iam_instance_profile.ecs_instance_profile.arn
+    name = aws_iam_instance_profile.ecs_instance_profile.name
   }
+  
+  # ADD: Security group for EC2 instances (not tasks)
+  vpc_security_group_ids = [aws_security_group.ecs_instance_sg.id]
   
   # Fix IMDS settings for IAM role access
   metadata_options {
@@ -177,6 +175,10 @@ resource "aws_launch_template" "ecs_launch_template" {
     http_tokens                 = "optional"  # Allow both IMDSv1 and IMDSv2
     http_put_response_hop_limit = 2
     instance_metadata_tags      = "enabled"
+  }
+
+  monitoring {
+    enabled = true
   }
   
   block_device_mappings {
@@ -215,7 +217,6 @@ resource "aws_launch_template" "ecs_launch_template" {
   }
 
   depends_on = [
-    aws_iam_instance_profile.ecs_instance_profile,
     time_sleep.wait_for_iam,
     aws_ecs_cluster.clixx_cluster
   ]
@@ -376,13 +377,13 @@ resource "aws_cloudwatch_log_group" "ecs_logs" {
   })
 }
 
-# ECS Task Definition - FIXED
+# ECS Task Definition - FIXED for awsvpc
 resource "aws_ecs_task_definition" "clixx_task" {
   family                   = "clixx-app-task"
   network_mode             = "awsvpc"
   requires_compatibilities = ["EC2"]
-  cpu                      = "1024"
-  memory                   = "3072"
+  cpu                      = "512"    # Reduced to leave room for agent
+  memory                   = "1536"   # Reduced - you only have 1978 MB total
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
   
   container_definitions = jsonencode([{
@@ -409,9 +410,9 @@ resource "aws_ecs_task_definition" "clixx_task" {
       }
     ]
     
+    # CRITICAL: awsvpc mode doesn't use hostPort
     portMappings = [{
       containerPort = 80
-      hostPort      = 80
       protocol      = "tcp"
     }]
     
@@ -446,7 +447,114 @@ resource "aws_ecs_task_definition" "clixx_task" {
   ]
 }
 
-# ECS Service - FIXED
+# Security Group for ECS EC2 Instances (hosts)
+resource "aws_security_group" "ecs_instance_sg" {
+  name_prefix = "clixx-ecs-instance-"
+  description = "Security group for ECS EC2 instances"
+  vpc_id      = aws_vpc.main.id  # Changed from aws_vpc.clixx_vpc
+
+  # Allow SSH access from bastion
+  ingress {
+    description     = "SSH from Bastion"
+    from_port       = 22
+    to_port         = 22
+    protocol        = "tcp"
+    security_groups = [aws_security_group.bastion_sg.id]
+  }
+
+  # Allow ECS agent communication
+  ingress {
+    description = "ECS agent introspection"
+    from_port   = 51678
+    to_port     = 51679
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  # Allow all outbound traffic (needed for pulling images, AWS API calls, etc.)
+  egress {
+    description = "Allow all outbound traffic"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.common_tags, {
+    Name = "clixx-ecs-instance-sg"
+  })
+
+  lifecycle {
+    create_before_destroy = true
+  }
+  
+  depends_on = [aws_vpc.main]
+}
+
+# CRITICAL: Add security group specifically for ECS tasks (awsvpc mode)
+resource "aws_security_group" "ecs_tasks_sg" {
+  name_prefix = "clixx-ecs-tasks-"
+  description = "Security group for ECS tasks in awsvpc mode"
+  vpc_id      = aws_vpc.main.id  # Changed from aws_vpc.clixx_vpc
+
+  ingress {
+    description = "Allow traffic from NLB"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]  # NLB preserves client IP
+  }
+
+  # Allow tasks to communicate with RDS
+  egress {
+    description     = "Allow access to RDS"
+    from_port       = 3306
+    to_port         = 3306
+    protocol        = "tcp"
+    security_groups = [aws_security_group.rds_sg.id]
+  }
+
+  # Allow tasks to pull from ECR and access AWS services
+  egress {
+    description = "Allow HTTPS for ECR and AWS services"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  # Allow DNS
+  egress {
+    description = "Allow DNS"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "udp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.common_tags, {
+    Name = "clixx-ecs-tasks-sg"
+  })
+
+  lifecycle {
+    create_before_destroy = true
+  }
+  
+  depends_on = [aws_vpc.main]
+}
+
+# Update RDS security group to allow traffic from ECS tasks
+resource "aws_security_group_rule" "rds_from_ecs_tasks" {
+  type                     = "ingress"
+  from_port                = 3306
+  to_port                  = 3306
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.ecs_tasks_sg.id
+  security_group_id        = aws_security_group.rds_sg.id
+  description              = "Allow ECS tasks to access RDS"
+}
+
+# ECS Service - FIXED for awsvpc
 resource "aws_ecs_service" "clixx_service" {
   name                = "clixx-app-service"
   cluster             = aws_ecs_cluster.clixx_cluster.id
@@ -454,10 +562,10 @@ resource "aws_ecs_service" "clixx_service" {
   desired_count       = var.desired_capacity
   scheduling_strategy = "REPLICA"
   
-  # Network configuration required for awsvpc mode
+  # CRITICAL: Network configuration for awsvpc mode
   network_configuration {
     subnets          = aws_subnet.private_app[*].id
-    security_groups  = [aws_security_group.ec2_sg.id]
+    security_groups  = [aws_security_group.ecs_tasks_sg.id]  # Use task-specific SG
     assign_public_ip = false
   }
   
@@ -493,7 +601,8 @@ resource "aws_ecs_service" "clixx_service" {
     aws_lb_target_group.clixx_tg,
     aws_ecs_cluster_capacity_providers.clixx_cluster_cp,
     aws_autoscaling_group.ecs_asg,
-    aws_iam_role_policy.ecs_task_execution_logs_policy
+    aws_iam_role_policy.ecs_task_execution_logs_policy,
+    aws_security_group.ecs_tasks_sg
   ]
   
   lifecycle {
