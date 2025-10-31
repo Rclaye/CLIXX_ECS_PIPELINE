@@ -152,12 +152,6 @@ resource "aws_nat_gateway" "nat_gw" {
   ]
 }
 
-# ADDED: Ensure Internet Gateway attachment completes before NAT
-resource "aws_internet_gateway_attachment" "igw_attachment" {
-  vpc_id              = aws_vpc.main.id
-  internet_gateway_id = aws_internet_gateway.igw.id
-}
-
 # Route Table for Public Subnets
 resource "aws_route_table" "public_rt" {
   vpc_id = aws_vpc.main.id
@@ -205,8 +199,7 @@ resource "aws_route_table_association" "private_app_rta" {
   depends_on = [
     aws_subnet.private_app,
     aws_route_table.private_rt,
-    aws_nat_gateway.nat_gw,  # ADDED: Ensure NAT is ready
-    aws_internet_gateway_attachment.igw_attachment  # ADDED
+    aws_nat_gateway.nat_gw  # Keep this dependency
   ]
 }
 

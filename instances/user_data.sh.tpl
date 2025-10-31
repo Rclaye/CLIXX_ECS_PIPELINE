@@ -20,6 +20,27 @@ echo "Testing internet connectivity:"
 ping -c 3 8.8.8.8 || echo "Cannot reach internet via ICMP"
 curl -s --max-time 5 https://www.amazon.com > /dev/null && echo "✓ HTTPS connectivity OK" || echo "✗ HTTPS connectivity FAILED"
 
+# CRITICAL: Wait for network to be fully operational
+echo "=== Waiting for network connectivity ==="
+MAX_NETWORK_ATTEMPTS=60
+NETWORK_ATTEMPT=0
+while [ $NETWORK_ATTEMPT -lt $MAX_NETWORK_ATTEMPTS ]; do
+    if curl -s --max-time 5 https://s3.amazonaws.com > /dev/null 2>&1; then
+        echo "✓ Network connectivity confirmed"
+        break
+    fi
+    echo "Waiting for network... attempt $((NETWORK_ATTEMPT+1))/$MAX_NETWORK_ATTEMPTS"
+    sleep 2
+    NETWORK_ATTEMPT=$((NETWORK_ATTEMPT+1))
+done
+
+if [ $NETWORK_ATTEMPT -eq $MAX_NETWORK_ATTEMPTS ]; then
+    echo "ERROR: Network not available after 120 seconds"
+    echo "This indicates NAT gateway routing issues"
+    ip route show
+    exit 1
+fi
+
 # CRITICAL: Wait for IAM role to be fully attached
 echo "=== Waiting for IAM role to be available ==="
 MAX_ATTEMPTS=30
@@ -31,9 +52,6 @@ while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
         # Verify we can actually get credentials
         if curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/$ROLE_NAME | grep -q "AccessKeyId"; then
             echo "✓ IAM credentials are accessible"
-            # NEW: Display credentials info (not the actual credentials)
-            echo "Credential details:"
-            curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/$ROLE_NAME | jq -r '.Code, .Type, .LastUpdated' || echo "Credentials exist but jq not available"
             break
         fi
     fi
@@ -44,8 +62,31 @@ done
 
 if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
     echo "ERROR: IAM role not available after 60 seconds"
-    echo "IMDS endpoint status:"
-    curl -v http://169.254.169.254/latest/meta-data/ 2>&1 | head -20
+    exit 1
+fi
+
+# CRITICAL NEW: Wait additional time for IAM profile to fully propagate
+echo "=== Allowing IAM profile to fully propagate ==="
+echo "Waiting 60 seconds for IAM profile attachment to complete..."
+sleep 60
+
+# Verify IAM profile is working with AWS CLI
+echo "=== Verifying IAM credentials with AWS STS ==="
+MAX_STS_ATTEMPTS=10
+STS_ATTEMPT=0
+while [ $STS_ATTEMPT -lt $MAX_STS_ATTEMPTS ]; do
+    if aws sts get-caller-identity --region ${AWS_REGION} > /dev/null 2>&1; then
+        echo "✓ IAM credentials verified via AWS STS"
+        aws sts get-caller-identity --region ${AWS_REGION}
+        break
+    fi
+    echo "Waiting for AWS STS verification... attempt $((STS_ATTEMPT+1))/$MAX_STS_ATTEMPTS"
+    sleep 3
+    STS_ATTEMPT=$((STS_ATTEMPT+1))
+done
+
+if [ $STS_ATTEMPT -eq $MAX_STS_ATTEMPTS ]; then
+    echo "ERROR: Could not verify IAM credentials with AWS STS"
     exit 1
 fi
 
@@ -69,7 +110,7 @@ ECS_AVAILABLE_LOGGING_DRIVERS=["json-file","awslogs"]
 ECS_AWSVPC_BLOCK_IMDS=false
 AWS_DEFAULT_REGION=${AWS_REGION}
 ECS_ENABLE_CONTAINER_METADATA=true
-ECS_LOGLEVEL=debug
+ECS_LOGLEVEL=info
 EOF
 
 # Display configuration
@@ -84,14 +125,13 @@ if systemctl is-active --quiet ecs; then
     sleep 5
 fi
 
-# Start ECS agent (non-blocking)
+# Start ECS agent
 echo "=== Starting ECS agent ==="
 systemctl enable ecs
-systemctl start ecs &
-ECS_START_PID=$!
+systemctl start ecs
 
-echo "Waiting for ECS agent to initialize (PID: $ECS_START_PID)..."
-sleep 10
+echo "Waiting for ECS agent to initialize..."
+sleep 15
 
 # Start SSM agent
 echo "=== Starting SSM agent ==="
@@ -108,7 +148,7 @@ while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
         echo "ECS agent is running, checking registration..."
         
         # Check if instance is registered with cluster
-        CONTAINER_INSTANCE_ARN=$(curl -s http://localhost:51678/v1/metadata | grep -o '"ContainerInstanceArn":"[^"]*"' | cut -d'"' -f4)
+        CONTAINER_INSTANCE_ARN=$(curl -s http://localhost:51678/v1/metadata 2>/dev/null | grep -o '"ContainerInstanceArn":"[^"]*"' | cut -d'"' -f4)
         
         if [ ! -z "$CONTAINER_INSTANCE_ARN" ]; then
             echo "=== SUCCESS: Instance registered with ECS cluster ==="

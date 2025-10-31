@@ -153,7 +153,7 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
 resource "time_sleep" "wait_for_iam" {
   depends_on = [aws_iam_instance_profile.ecs_instance_profile]
   
-  create_duration = "30s"
+  create_duration = "90s"  # Increased from 30s to 90s
 }
 
 # Launch Template for ECS Instances - FIXED
