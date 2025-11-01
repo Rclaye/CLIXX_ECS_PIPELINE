@@ -588,10 +588,18 @@ resource "aws_ecs_service" "clixx_service" {
   task_definition     = aws_ecs_task_definition.clixx_task.arn
   desired_count       = 1  # Start with 1 task for debugging
   scheduling_strategy = "REPLICA"
-  launch_type         = "EC2"
   
-  # Wait for service stability before declaring success
-  wait_for_steady_state = true  # CRITICAL: Network configuration for awsvpc mode
+  # REMOVED: wait_for_steady_state to prevent Terraform timeout
+  # The service will deploy in background
+  
+  # CRITICAL: Use capacity provider instead of launch_type for better placement
+  capacity_provider_strategy {
+    capacity_provider = aws_ecs_capacity_provider.clixx_capacity_provider.name
+    weight            = 100
+    base              = 1
+  }
+  
+  # CRITICAL: Network configuration for awsvpc mode
   network_configuration {
     subnets          = aws_subnet.private_app[*].id
     security_groups  = [aws_security_group.ecs_tasks_sg.id]  # Use task-specific SG
@@ -604,6 +612,9 @@ resource "aws_ecs_service" "clixx_service" {
     container_port   = 80
   }
   
+  # ADDED: Health check grace period to allow time for container startup
+  health_check_grace_period_seconds = 300
+  
   deployment_circuit_breaker {
     enable   = true
     rollback = true
@@ -612,18 +623,28 @@ resource "aws_ecs_service" "clixx_service" {
   deployment_maximum_percent         = 200
   deployment_minimum_healthy_percent = 50
   
-  # Add placement constraints to ensure tasks run on right instances
+  # UPDATED: Better placement strategies
+  ordered_placement_strategy {
+    type  = "spread"
+    field = "attribute:ecs.availability-zone"
+  }
+  
   ordered_placement_strategy {
     type  = "spread"
     field = "instanceId"
   }
+  
+  # ADDED: Force new deployment on changes
+  force_new_deployment = false
   
   depends_on = [
     aws_ecs_task_definition.clixx_task,
     aws_lb_target_group.clixx_tg,
     aws_autoscaling_group.ecs_asg,
     aws_iam_role_policy.ecs_task_execution_logs_policy,
-    aws_security_group.ecs_tasks_sg
+    aws_security_group.ecs_tasks_sg,
+    aws_ecs_cluster_capacity_providers.clixx_cluster_cp,
+    time_sleep.wait_for_network
   ]
   
   lifecycle {

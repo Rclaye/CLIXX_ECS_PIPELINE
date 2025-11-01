@@ -13,11 +13,23 @@ echo "Region: ${AWS_REGION}"
 yum update -y
 
 # Install required packages
-yum install -y amazon-efs-utils curl
+yum install -y amazon-efs-utils curl jq
 
 # Ensure Docker is running (critical for ECS)
 systemctl enable docker
 systemctl start docker
+
+# Wait for Docker to be fully ready
+for i in {1..30}; do
+    if docker info > /dev/null 2>&1; then
+        echo "✅ Docker is ready"
+        break
+    else
+        echo "⏳ Waiting for Docker... ($i/30)"
+        sleep 2
+    fi
+done
+
 systemctl status docker
 
 # Configure ECS Agent
@@ -27,6 +39,8 @@ echo "ECS_ENABLE_TASK_IAM_ROLE=true" >> /etc/ecs/ecs.config
 echo "ECS_ENABLE_CONTAINER_METADATA=true" >> /etc/ecs/ecs.config
 echo "ECS_AVAILABLE_LOGGING_DRIVERS=[\"json-file\",\"awslogs\"]" >> /etc/ecs/ecs.config
 echo "AWS_DEFAULT_REGION=${AWS_REGION}" >> /etc/ecs/ecs.config
+echo "ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true" >> /etc/ecs/ecs.config
+echo "ECS_AWSVPC_BLOCK_IMDS=false" >> /etc/ecs/ecs.config
 
 # Display config for debugging
 echo "ECS Config:"
@@ -42,26 +56,36 @@ systemctl start ecs
 systemctl enable amazon-ssm-agent
 systemctl start amazon-ssm-agent
 
-# Wait for ECS agent to start
-echo "Waiting for ECS agent to start..."
-sleep 30
-
-# Verify ECS agent is running
-systemctl status ecs
-systemctl status docker
-
-# Test cluster registration (will retry for up to 5 minutes)
-echo "Verifying cluster registration..."
-for i in {1..10}; do
+# Wait for ECS agent to start and register
+echo "Waiting for ECS agent to start and register..."
+for i in {1..20}; do
     if curl -s http://localhost:51678/v1/metadata | grep -q "Cluster"; then
         echo "✅ ECS Agent is responding"
-        curl -s http://localhost:51678/v1/metadata
-        break
+
+        # Verify cluster registration
+        METADATA=$(curl -s http://localhost:51678/v1/metadata)
+        echo "Agent Metadata: $METADATA"
+
+        # Check if registered with correct cluster
+        if echo "$METADATA" | grep -q "${ECS_CLUSTER_NAME}"; then
+            echo "✅ Successfully registered with cluster ${ECS_CLUSTER_NAME}"
+            break
+        else
+            echo "⚠️  Agent responding but not yet registered with cluster"
+        fi
     else
-        echo "⏳ Attempt $i: ECS Agent not ready yet, waiting..."
-        sleep 30
+        echo "⏳ Attempt $i/20: ECS Agent not ready yet, waiting..."
     fi
+    sleep 15
 done
+
+# Final verification
+echo "=== Final Status Check ==="
+systemctl status ecs --no-pager
+systemctl status docker --no-pager
+echo ""
+echo "ECS Agent Introspection:"
+curl -s http://localhost:51678/v1/metadata | jq '.' || curl -s http://localhost:51678/v1/metadata
 
 echo "=== Configuration Complete ==="
 echo "Instance should now be visible in ECS cluster: ${ECS_CLUSTER_NAME}"
