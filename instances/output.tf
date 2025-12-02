@@ -47,11 +47,6 @@ output "ec2_security_group_id" {
   value       = aws_security_group.ec2_sg.id
 }
 
-output "efs_security_group_id" {
-  description = "The ID of the EFS security group"
-  value       = aws_security_group.efs_sg.id
-}
-
 output "rds_security_group_id" {
   description = "The ID of the RDS security group"
   value       = aws_security_group.rds_sg.id
@@ -118,27 +113,6 @@ output "rds_parameter_group" {
 output "db_snapshot_copy_id" {
   description = "The ID of the DB snapshot copy used for restoration"
   value       = aws_db_snapshot_copy.clixx_snapshot_copy.id
-}
-
-# EFS Outputs
-output "efs_id" {
-  description = "The ID of the EFS file system"
-  value       = aws_efs_file_system.clixx_efs.id
-}
-
-output "efs_dns_name" {
-  description = "The DNS name of the EFS file system"
-  value       = aws_efs_file_system.clixx_efs.dns_name
-}
-
-output "efs_mount_target_ids" {
-  description = "List of IDs of the EFS mount targets"
-  value       = [for mt in aws_efs_mount_target.clixx_mount_target : mt.id]
-}
-
-output "efs_access_point_id" {
-  description = "ID of the EFS access point"
-  value       = aws_efs_access_point.clixx_access_point.id
 }
 
 # IAM Outputs
@@ -383,5 +357,5 @@ output "ecs_cluster_arn" {
 
 output "ecs_task_definition_arn" {
   description = "ARN of the ECS task definition"
-  value       = aws_ecs_task_definition.clixx_task.arn
+  value       = aws_ecs_task_definition.clixx_task_definition.arn
 }

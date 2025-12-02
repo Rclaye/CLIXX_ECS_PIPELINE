@@ -123,7 +123,7 @@ resource "aws_internet_gateway" "igw" {
 
 # Elastic IPs for NAT Gateways - one per AZ for high availability
 resource "aws_eip" "nat" {
-  count = length(var.availability_zones)
+  count  = length(var.availability_zones)
   
   tags = merge(var.common_tags, {
     Name        = "clixx-nat-eip-${count.index + 1}"
@@ -137,14 +137,13 @@ resource "aws_eip" "nat" {
 resource "aws_nat_gateway" "nat_gw" {
   count         = length(var.availability_zones)
   allocation_id = aws_eip.nat[count.index].id
-  subnet_id     = element(aws_subnet.public[*].id, count.index % length(aws_subnet.public))
+  subnet_id     = aws_subnet.public[count.index].id
 
   tags = merge(var.common_tags, {
     Name        = "clixx-nat-gateway-${count.index + 1}"
     Environment = var.environment
   })
 
-  # Make dependency explicit for clarity
   depends_on = [
     aws_internet_gateway.igw,
     aws_subnet.public,
@@ -172,30 +171,15 @@ resource "aws_route_table" "private_rt" {
   count  = length(var.availability_zones)
   vpc_id = aws_vpc.main.id
 
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.nat_gw[count.index].id
+  }
+
   tags = merge(var.common_tags, {
     Name        = "clixx-private-route-table-${count.index + 1}"
     Environment = var.environment
   })
-  
-  # CRITICAL: Don't define route here, create it separately
-  depends_on = [
-    aws_nat_gateway.nat_gw,
-    aws_internet_gateway.igw
-  ]
-}
-
-# CRITICAL: Explicitly create routes to NAT gateways
-resource "aws_route" "private_nat_route" {
-  count                  = length(var.availability_zones)
-  route_table_id         = aws_route_table.private_rt[count.index].id
-  destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = aws_nat_gateway.nat_gw[count.index].id
-
-  # Ensure NAT gateway is fully available before creating route
-  depends_on = [
-    aws_nat_gateway.nat_gw,
-    aws_route_table.private_rt
-  ]
 }
 
 # Public Route Table Associations
@@ -213,9 +197,7 @@ resource "aws_route_table_association" "private_app_rta" {
 
   depends_on = [
     aws_subnet.private_app,
-    aws_route_table.private_rt,
-    aws_nat_gateway.nat_gw,
-    aws_route.private_nat_route  # ADDED: Wait for route to exist
+    aws_route_table.private_rt
   ]
 }
 

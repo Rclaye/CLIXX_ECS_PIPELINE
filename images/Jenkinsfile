@@ -9,6 +9,10 @@ pipeline {
         ECR_IMAGE_TAG = "latest"
         AWS_REGION = "us-east-1"
         DEV_ACCOUNT = "924305315126"
+        // Database configuration
+        DB_HOST = "wordpressdbclixxjenkins.cy5secw8qpif.us-east-1.rds.amazonaws.com"
+        DB_NAME = "wordpressdb"
+        SITE_URL = "http://ecs.stack-claye.com"
     }
 
     stages {
@@ -122,6 +126,107 @@ Infrastructure deployment failed.
 User: ${env.RUNNER}
 Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
                 }
+            }
+        }
+
+        stage('⏳ Wait for RDS Availability') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
+            steps {
+                echo "⏳ WAITING FOR RDS TO BE AVAILABLE"
+                sh '''
+                    echo "Waiting for RDS instance to be available..."
+                    for i in {1..60}; do
+                        RDS_STATUS=$(aws rds describe-db-instances \
+                            --db-instance-identifier wordpressdbclixxjenkins \
+                            --query 'DBInstances[0].DBInstanceStatus' \
+                            --output text \
+                            --region ${AWS_REGION} 2>/dev/null || echo "not-found")
+                        
+                        if [ "$RDS_STATUS" = "available" ]; then
+                            echo "✅ RDS is available!"
+                            break
+                        fi
+                        echo "RDS status: $RDS_STATUS - waiting... (attempt $i/60)"
+                        sleep 10
+                    done
+                '''
+            }
+        }
+
+        stage('🔧 Configure WordPress URLs') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
+            steps {
+                withCredentials([
+                    string(credentialsId: 'DB_USER_NAME', variable: 'DB_USER'),
+                    string(credentialsId: 'DB_PASSWORD', variable: 'DB_PASS')
+                ]) {
+                    echo "🔧 UPDATING WORDPRESS DATABASE URLS"
+                    sh '''
+                        # Wait for MySQL connectivity
+                        echo "Testing MySQL connectivity to ${DB_HOST}..."
+                        for i in {1..30}; do
+                            if mysql -h ${DB_HOST} -u ${DB_USER} -p"${DB_PASS}" -e "SELECT 1" ${DB_NAME} 2>/dev/null; then
+                                echo "✅ MySQL connection successful!"
+                                break
+                            fi
+                            echo "Waiting for MySQL... attempt $i/30"
+                            sleep 10
+                        done
+                        
+                        # Update WordPress URLs using YOUR WORKING QUERY
+                        echo "Updating WordPress site URLs to: ${SITE_URL}"
+                        mysql -h ${DB_HOST} -u ${DB_USER} -p"${DB_PASS}" ${DB_NAME} <<EOF
+-- PRIMARY: Update option_value where it contains ELB (your working query)
+UPDATE wp_options SET option_value = '${SITE_URL}' WHERE option_value LIKE '%ELB%';
+
+-- BACKUP: Also update by option_name in case ELB pattern doesn't match
+UPDATE wp_options SET option_value = '${SITE_URL}' WHERE option_name IN ('siteurl', 'home');
+
+-- Verify the update
+SELECT option_name, option_value FROM wp_options WHERE option_name IN ('siteurl', 'home');
+EOF
+                        
+                        echo "✅ WordPress URLs updated successfully!"
+                    '''
+                }
+            }
+            post {
+                success {
+                    echo "✅ DATABASE CONFIGURATION COMPLETE - Site URL: ${SITE_URL}"
+                }
+                failure {
+                    echo "❌ DATABASE CONFIGURATION FAILED - Manual intervention may be required"
+                }
+            }
+        }
+
+        stage('✅ Verify Deployment') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
+            steps {
+                echo "✅ VERIFYING DEPLOYMENT"
+                sh '''
+                    # Wait for ECS tasks to stabilize
+                    echo "Waiting 60 seconds for ECS tasks to stabilize..."
+                    sleep 60
+                    
+                    # Test the site URL
+                    echo "Testing site accessibility at ${SITE_URL}..."
+                    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -L ${SITE_URL} --max-time 30 || echo "000")
+                    
+                    if [ "$HTTP_CODE" = "200" ]; then
+                        echo "✅ Site is fully accessible! HTTP Code: $HTTP_CODE"
+                    elif [ "$HTTP_CODE" = "301" ] || [ "$HTTP_CODE" = "302" ]; then
+                        echo "⚠️ Site is responding with redirect. HTTP Code: $HTTP_CODE"
+                    else
+                        echo "⚠️ Site returned HTTP Code: $HTTP_CODE - May need more time"
+                    fi
+                '''
             }
         }
     }
