@@ -359,3 +359,14 @@ output "ecs_task_definition_arn" {
   description = "ARN of the ECS task definition"
   value       = aws_ecs_task_definition.clixx_task_definition.arn
 }
+
+# AMI Information
+output "ecs_ami_id_used" {
+  description = "The AMI ID used for ECS instances"
+  value       = var.ecs_ami_id != "" ? var.ecs_ami_id : data.aws_ami.ecs_optimized.id
+}
+
+output "ecs_ami_source" {
+  description = "Source of the ECS AMI (custom-packer or aws-ecs-optimized)"
+  value       = var.ecs_ami_id != "" ? "custom-packer" : "aws-ecs-optimized"
+}

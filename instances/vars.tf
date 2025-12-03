@@ -188,6 +188,13 @@ variable "ec2_ami" {
   default     = "" # Amazon Linux 2 AMI ID - latest version
 }
 
+# ECS AMI - passed from Jenkins Packer build
+variable "ecs_ami_id" {
+  description = "AMI ID for ECS instances (built by Packer in Jenkins pipeline)"
+  type        = string
+  default     = ""  # Will be provided by Jenkins -var flag
+}
+
 # Auto Scaling variables
 variable "min_size" {
   description = "Minimum size for Auto Scaling Group"
@@ -286,18 +293,10 @@ variable "ecr_repository_url" {
   default     = "" 
 }
 
-# Custom AMI from Jenkins Packer build
-variable "ecs_ami_id" {
-  description = "Custom ECS AMI ID built by Packer (empty string uses ECS-optimized AMI)"
-  type        = string
-  default     = ""
-}
-
-# ECR Image Tag
 variable "ecr_image_tag" {
-  description = "Tag for the ECR image to deploy"
+  description = "The tag of the Docker image to deploy from ECR"
   type        = string
-  default     = "latest"
+  default     = "latest"  # Updated to match the actual tag in ECR
 }
 
 # ECS Cluster Name
@@ -337,7 +336,7 @@ variable "custom_tags" {
 
 # Cross-account access variables
 variable "target_account_id" {
-  description = "The AWS Account ID to assume the role into"
+  description = "The AWS Account ID to assume the role into (Development Account)"
   type        = string
 }
 

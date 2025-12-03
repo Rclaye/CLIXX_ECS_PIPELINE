@@ -34,7 +34,7 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
   role = aws_iam_role.ecs_instance_role.name
 }
 
-# 2. Get latest ECS-optimized AMI (fallback)
+# 2. Get latest ECS-optimized AMI (fallback if ecs_ami_id not provided)
 data "aws_ami" "ecs_optimized" {
   most_recent = true
   owners      = ["amazon"]
@@ -45,10 +45,10 @@ data "aws_ami" "ecs_optimized" {
   }
 }
 
-# 3. Launch Template - Uses custom AMI from Jenkins or fallback to ECS-optimized
+# 3. Launch Template - Uses custom AMI from Jenkins or fallback to AWS ECS AMI
 resource "aws_launch_template" "ecs_instances" {
   name_prefix   = "clixx-ecs-"
-  # UPDATED: Use custom AMI if provided, otherwise use ECS-optimized
+  # Use Jenkins-built AMI if provided, otherwise fallback to AWS ECS-optimized AMI
   image_id      = var.ecs_ami_id != "" ? var.ecs_ami_id : data.aws_ami.ecs_optimized.id
   instance_type = "t3.large"
 
@@ -60,12 +60,26 @@ resource "aws_launch_template" "ecs_instances" {
 
   vpc_security_group_ids = [aws_security_group.ec2_sg.id]
 
-  # ECS agent configuration - simplified without EFS
+  # Simplified user data - ONLY ECS cluster registration
+  # Database URL updates are handled by the container entrypoint
   user_data = base64encode(<<-EOF
     #!/bin/bash
+    exec > >(tee /var/log/user-data.log|logger -t user-data -s 2>/dev/console) 2>&1
+    
+    echo "=========================================="
+    echo "USER DATA SCRIPT STARTED: $(date)"
+    echo "=========================================="
+    
     # Configure ECS cluster
+    echo "Configuring ECS cluster..."
     echo ECS_CLUSTER=${aws_ecs_cluster.clixx_cluster.name} >> /etc/ecs/ecs.config
     echo ECS_ENABLE_CONTAINER_METADATA=true >> /etc/ecs/ecs.config
+    echo "ECS config written:"
+    cat /etc/ecs/ecs.config
+    
+    echo "=========================================="
+    echo "USER DATA SCRIPT COMPLETED: $(date)"
+    echo "=========================================="
   EOF
   )
 
@@ -73,7 +87,10 @@ resource "aws_launch_template" "ecs_instances" {
 
   tag_specifications {
     resource_type = "instance"
-    tags = { Name = "clixx-ecs-instance" }
+    tags = { 
+      Name = "clixx-ecs-instance"
+      AMI  = var.ecs_ami_id != "" ? "custom-packer" : "aws-ecs-optimized"
+    }
   }
 }
 
