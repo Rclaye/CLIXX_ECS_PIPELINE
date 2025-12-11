@@ -17,3 +17,13 @@ output "certificate_arn_used" {
   description = "ARN of the certificate that will be used"
   value       = local.certificate_arn
 }
+
+output "certificate_domain" {
+  description = "Domain name associated with the certificate"
+  value       = data.aws_acm_certificate.clixx_cert.domain
+}
+
+output "certificate_status" {
+  description = "Status of the certificate"
+  value       = data.aws_acm_certificate.clixx_cert.status
+}

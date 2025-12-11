@@ -93,8 +93,4 @@ output "ecs_ami_id_used" {
   value       = var.ecs_ami_id != "" ? var.ecs_ami_id : data.aws_ami.ecs_optimized.id
 }
 
-# Certificate Output
-output "certificate_arn_used" {
-  description = "ARN of the certificate in use"
-  value       = data.aws_acm_certificate.clixx_cert.arn
-}
+
