@@ -1,5 +1,5 @@
 # ========================================
-# ECS CLUSTER & SERVICE - SIMPLIFIED
+# ECS CLUSTER & SERVICE CONFIGURATION
 # ========================================
 
 resource "aws_ecs_cluster" "clixx_cluster" {
@@ -14,7 +14,7 @@ resource "aws_ecs_cluster" "clixx_cluster" {
 }
 
 data "aws_ecr_repository" "clixx_repo" {
-  name = "clixx-repository2"  # Switch to the repository with correct wp-config
+  name = "clixx-repository2"
 }
 
 # SSM Parameters
@@ -28,7 +28,7 @@ resource "aws_ssm_parameter" "ecr_repository_url_ecs" {
 resource "aws_ssm_parameter" "ecr_repository_name_ecs" {
   name  = "/clixx/ecr_repository_name"
   type  = "String"
-  value = "clixx-repository2"  # Update parameter to match
+  value = "clixx-repository2"
   tags  = { Name = "clixx-ecr-repository-name" }
 }
 
@@ -39,11 +39,8 @@ resource "aws_ssm_parameter" "ecs_cluster_name" {
   tags  = { Name = "clixx-ecs-cluster-name" }
 }
 
-# REMOVED: All ASG, Launch Template, old IAM roles
-# These are replaced by Managed Instances
-
 # ========================================
-# TASK ROLES (for containers, not instances)
+# TASK ROLES (for containers)
 # ========================================
 
 resource "aws_iam_role" "ecs_task_execution_role" {
@@ -92,10 +89,10 @@ resource "aws_cloudwatch_log_group" "ecs_logs" {
 
 resource "aws_ecs_task_definition" "clixx_task_definition" {
   family                   = "application-task-definition"
-  network_mode             = "bridge"  # CHANGED: From awsvpc to bridge (like your classmate)
+  network_mode             = "bridge"
   requires_compatibilities = ["EC2"]
-  cpu                      = "512"     # INCREASED: WordPress + Apache needs more CPU
-  memory                   = "1024"    # INCREASED: WordPress + Apache needs more memory
+  cpu                      = "512"     # WordPress + Apache needs more CPU
+  memory                   = "1024"    # WordPress + Apache needs more memory
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
   task_role_arn            = aws_iam_role.ecs_task_role.arn
   
@@ -111,7 +108,7 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
       
       portMappings = [{
         containerPort = 80
-        hostPort      = 0  # ✅ CORRECT for bridge mode - dynamic port mapping
+        hostPort      = 0
         protocol      = "tcp"
       }]
       
@@ -120,7 +117,7 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
         interval    = 30
         timeout     = 5
         retries     = 3
-        startPeriod = 120  # REDUCED: TCP health checks are faster, don't need 300s
+        startPeriod = 120
       }
       
       logConfiguration = {
@@ -173,7 +170,7 @@ resource "aws_ecs_service" "clixx_app_service" {
   desired_count       = 2
   scheduling_strategy = "REPLICA"
 
-  health_check_grace_period_seconds = 300  # CHANGED: Reduced from 900 to 300 seconds (5 min)
+  health_check_grace_period_seconds = 300
 
   capacity_provider_strategy {
     capacity_provider = aws_ecs_capacity_provider.asg_provider.name

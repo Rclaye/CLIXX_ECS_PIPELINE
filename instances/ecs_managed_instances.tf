@@ -1,6 +1,5 @@
 # ========================================
-# SIMPLIFIED ASG-BASED CAPACITY PROVIDER
-# (Fully Terraform-managed, no manual steps)
+# ECS - CAPACITY PROVIER SETUP
 # ========================================
 
 # 1. IAM Role for EC2 instances
@@ -34,7 +33,7 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
   role = aws_iam_role.ecs_instance_role.name
 }
 
-# 2. Get latest ECS-optimized AMI (fallback if ecs_ami_id not provided)
+# 2. Get latest ECS-optimized AMI
 data "aws_ami" "ecs_optimized" {
   most_recent = true
   owners      = ["amazon"]
@@ -45,7 +44,7 @@ data "aws_ami" "ecs_optimized" {
   }
 }
 
-# 3. Launch Template - Uses custom AMI from Jenkins or fallback to AWS ECS AMI
+# 3. Launch Template w/ custom AMI from Jenkins w/ fallback to AWS ECS AMI
 resource "aws_launch_template" "ecs_instances" {
   name_prefix   = "clixx-ecs-"
   # Use Jenkins-built AMI if provided, otherwise fallback to AWS ECS-optimized AMI
@@ -60,7 +59,6 @@ resource "aws_launch_template" "ecs_instances" {
 
   vpc_security_group_ids = [aws_security_group.ec2_sg.id]
 
-  # Simplified user data - ONLY ECS cluster registration
   # Database URL updates are handled by the container entrypoint
   user_data = base64encode(<<-EOF
     #!/bin/bash

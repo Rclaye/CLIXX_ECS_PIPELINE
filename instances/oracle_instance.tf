@@ -77,10 +77,10 @@ resource "aws_iam_instance_profile" "oracle_instance_profile" {
 
 # Oracle EC2 instance
 resource "aws_instance" "oracle_db_instance" {
-  count                  = 0  # Set to 0 since you don't need the actual instance yet
+  count                  = 0  # Set to 0 until needed
   # Use the same AMI selection pattern for consistency
   ami                    = var.ec2_ami != "" ? var.ec2_ami : data.aws_ami.ecs_optimized.id
-  instance_type          = "t2.large"              # Increase based on Oracle requirements
+  instance_type          = "t2.large"
   subnet_id              = length(aws_subnet.private_oracle) > 0 ? aws_subnet.private_oracle[0].id : null
   vpc_security_group_ids = [aws_security_group.oracle_instance_sg.id]
   key_name               = var.private_key_name

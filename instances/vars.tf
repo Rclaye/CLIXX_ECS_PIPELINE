@@ -29,7 +29,7 @@ variable "availability_zones" {
   type        = list(string)
 }
 
-# Updated subnet CIDR variables to match 2-AZ requirements
+# Subnet CIDR variables to match 2-AZ requirements
 variable "public_subnet_cidrs" {
   description = "CIDR blocks for public subnets (450 hosts each)"
   type        = list(string)
@@ -82,7 +82,7 @@ variable "private_java_db_subnet_cidrs" {
 variable "app_ami_id" {
   description = "AMI ID built by Packer for the application"
   type        = string
-  default     = "" # Default is empty, will be provided by Jenkins pipeline
+  default     = "" # Provided by Jenkins pipeline
 }
 
 # Bastion Configuration Variables
@@ -101,13 +101,13 @@ variable "bastion_ami_id" {
 variable "bastion_key_name" {
   description = "Key pair name for the bastion host"
   type        = string
-  default     = "stack_devops_dev_kp"  # Default to same as ec2_key_name
+  default     = "stack_devops_dev_kp"
 }
 
 variable "private_instance_ssh_key_destination_filename_on_bastion" {
   description = "Filename for the private instance SSH key on the bastion host"
   type        = string
-  default     = "myec2kp_priv.pem"  # Updated to match terraform.tfvars
+  default     = "myec2kp_priv.pem"
 }
 
 variable "bastion_ssh_key_path" {
@@ -125,7 +125,7 @@ variable "private_instance_ssh_key_path" {
 variable "bastion_allowed_cidrs" {
   description = "CIDR blocks allowed to connect to bastion via SSH"
   type        = list(string)
-  default     = ["0.0.0.0/0"]  # Consider restricting for production
+  default     = ["0.0.0.0/0"]
 }
 
 # Security variables
@@ -138,7 +138,7 @@ variable "admin_ips" {
 variable "db_name" {
   description = "Name of the database"
   type        = string
-  default     = "wordpressdb"  # Updated to match the Clixx application
+  default     = "wordpressdb"
 }
 
 variable "db_user" {
@@ -161,7 +161,7 @@ variable "db_instance_class" {
 variable "db_snapshot_identifier" {
   description = "Snapshot identifier for RDS instance restoration"
   type        = string
-  default     = ""  # Remove the hardcoded ARN to make it more configurable
+  default     = ""
 }
 
 # EC2 variables
@@ -185,33 +185,33 @@ variable "ec2_key_name" {
 variable "ec2_ami" {
   description = "AMI ID for EC2 instances"
   type        = string
-  default     = "" # Amazon Linux 2 AMI ID - latest version
+  default     = ""
 }
 
 # ECS AMI - passed from Jenkins Packer build
 variable "ecs_ami_id" {
   description = "AMI ID for ECS instances (built by Packer in Jenkins pipeline)"
   type        = string
-  default     = ""  # Will be provided by Jenkins -var flag
+  default     = ""
 }
 
 # Auto Scaling variables
 variable "min_size" {
   description = "Minimum size for Auto Scaling Group"
   type        = number
-  default     = 1  # Updated default to 1 for cost savings
+  default     = 1
 }
 
 variable "max_size" {
   description = "Maximum size for Auto Scaling Group"
   type        = number
-  default     = 2  # Updated default to 2 for cost savings
+  default     = 2
 }
 
 variable "desired_capacity" {
   description = "Desired capacity for Auto Scaling Group"
   type        = number
-  default     = 1  # Updated default to 1 for cost savings
+  default     = 1
 }
 
 # Domain and DNS variables
@@ -258,7 +258,7 @@ variable "hosted_zone_record_name" {
 variable "create_dns_record" {
   description = "Whether to create a DNS record"
   type        = bool
-  default     = true  # Updated default to true
+  default     = true
 }
 
 # WordPress Admin variables
@@ -284,7 +284,7 @@ variable "wp_admin_email" {
 variable "ecr_repository_name" {
   description = "Name of the ECR repository for Clixx application"
   type        = string
-  default     = "clixx-repository2" # Updated to match actual repository
+  default     = "clixx-repository2"
 }
 
 variable "ecr_repository_url" {
@@ -296,7 +296,7 @@ variable "ecr_repository_url" {
 variable "ecr_image_tag" {
   description = "The tag of the Docker image to deploy from ECR"
   type        = string
-  default     = "latest"  # Updated to match the actual tag in ECR
+  default     = "latest"
 }
 
 # ECS Cluster Name
@@ -317,7 +317,7 @@ variable "ecs_service_name" {
 variable "key_pair_name" {
   description = "Key pair name for EC2 instances"
   type        = string
-  default     = "myec2kp_priv"  # Use same as private_key_name default
+  default     = "myec2kp_priv"
 }
 
 # NAT Gateway

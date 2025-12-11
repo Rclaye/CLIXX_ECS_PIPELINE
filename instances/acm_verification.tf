@@ -1,4 +1,4 @@
-# This file verifies the SSL certificate exists before applying it to the load balancer
+# Verifies the SSL certificate exists before applying it to the load balancer
 
 # Use a data source to verify the certificate exist
 data "aws_acm_certificate" "clixx_cert" {
@@ -7,7 +7,7 @@ data "aws_acm_certificate" "clixx_cert" {
   most_recent = true
 }
 
-# Use local variable to determine which certificate ARN to use
+# Local variable to determine which certificate ARN to use
 locals {
   certificate_arn = data.aws_acm_certificate.clixx_cert.arn != "" ? data.aws_acm_certificate.clixx_cert.arn : var.certificate_arn
 }
@@ -16,14 +16,4 @@ locals {
 output "certificate_arn_used" {
   description = "ARN of the certificate that will be used"
   value       = local.certificate_arn
-}
-
-output "certificate_domain" {
-  description = "Domain name associated with the certificate"
-  value       = data.aws_acm_certificate.clixx_cert.domain
-}
-
-output "certificate_status" {
-  description = "Status of the certificate"
-  value       = data.aws_acm_certificate.clixx_cert.status
 }

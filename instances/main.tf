@@ -31,7 +31,7 @@ resource "aws_security_group" "bastion_sg" {
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] # Should be restricted to a specific IP in production
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
   egress {
@@ -68,7 +68,7 @@ resource "aws_security_group" "ec2_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  # CRITICAL: Add this ingress rule for ECS dynamic ports
+  # Ingress rule for ECS dynamic ports
   ingress {
     description = "ECS dynamic port range for bridge mode"
     from_port   = 32768
@@ -104,7 +104,7 @@ resource "aws_security_group" "rds_sg" {
   description = "Security Group for RDS"
   vpc_id      = aws_vpc.main.id
 
-  # Allow from ECS task security group (this should already work)
+  # Allow from ECS task security group
   ingress {
     from_port       = 3306
     to_port         = 3306
@@ -113,7 +113,7 @@ resource "aws_security_group" "rds_sg" {
     description     = "MySQL access from ECS tasks via ec2_sg"
   }
   
-  # Allow from private app subnets (CIDR-based as backup)
+  # Allow from private app subnets
   ingress {
     from_port   = 3306
     to_port     = 3306
@@ -122,7 +122,7 @@ resource "aws_security_group" "rds_sg" {
     description = "MySQL access from private app subnets"
   }
 
-  # Allow from VPC CIDR (broadest rule for debugging)
+  # Allow from VPC CIDR
   ingress {
     from_port   = 3306
     to_port     = 3306
@@ -171,7 +171,7 @@ resource "aws_security_group" "oracle_sg" {
   depends_on = [aws_vpc.main, aws_security_group.ec2_sg]
 }
 
-# Update Database Subnet Group to use all DB subnets
+# Database Subnet Group to use all DB subnets
 resource "aws_db_subnet_group" "clixx_db_subnet_group" {
   name        = "clixx-db-subnet-group"
   description = "Subnet group for Clixx RDS instance"
@@ -205,7 +205,7 @@ resource "aws_db_subnet_group" "java_db_subnet_group" {
   depends_on = [aws_subnet.private_java_db]
 }
 
-# Create a MySQL parameter group to match the RDS snapshot engine version
+# MySQL parameter group to match the RDS snapshot
 resource "aws_db_parameter_group" "mysql80" {
   name        = "clixx-mysql80"
   family      = "mysql8.0"
@@ -306,7 +306,7 @@ resource "aws_lb" "clixx_nlb" {
   depends_on = [aws_subnet.public]
 }
 
-# Target group for NLB - FIXED: Use TCP health check to match NLB protocol
+# Target group for NLB
 resource "aws_lb_target_group" "clixx_tg" {
   name        = "clixx-target-group"
   port        = 80
@@ -316,10 +316,10 @@ resource "aws_lb_target_group" "clixx_tg" {
 
   health_check {
     enabled             = true
-    protocol            = "TCP"  # FIXED: Changed from HTTP to TCP for NLB compatibility
+    protocol            = "TCP"
     port                = "traffic-port"
     healthy_threshold   = 2
-    unhealthy_threshold = 2  # CHANGED: Reduced from 10 to 2 for faster failure detection
+    unhealthy_threshold = 2
     interval            = 30
   }
 
@@ -348,7 +348,7 @@ resource "aws_lb_listener" "clixx_http_listener" {
   }
 }
 
-# NLB HTTPS listener (if you have certificates set up)
+# NLB HTTPS listener
 resource "aws_lb_listener" "clixx_https_listener" {
   load_balancer_arn = aws_lb.clixx_nlb.arn
   port              = "443"
