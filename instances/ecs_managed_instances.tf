@@ -2,7 +2,9 @@
 # ECS - CAPACITY PROVIER SETUP
 # ========================================
 
-# 1. IAM Role for EC2 instances
+# ========================================
+# IAM Role for EC2 instances
+# ========================================
 resource "aws_iam_role" "ecs_instance_role" {
   name = "clixx-ecs-instance-role"
 
@@ -33,7 +35,7 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
   role = aws_iam_role.ecs_instance_role.name
 }
 
-# 2. Get latest ECS-optimized AMI
+# Get latest ECS-optimized AMI
 data "aws_ami" "ecs_optimized" {
   most_recent = true
   owners      = ["amazon"]
@@ -44,7 +46,9 @@ data "aws_ami" "ecs_optimized" {
   }
 }
 
-# 3. Launch Template w/ custom AMI from Jenkins w/ fallback to AWS ECS AMI
+# ========================================
+# Launch Template w/ custom AMI from Jenkins (w/ fallback to AWS ECS AMI)
+# ========================================
 resource "aws_launch_template" "ecs_instances" {
   name_prefix   = "clixx-ecs-"
   # Use Jenkins-built AMI if provided, otherwise fallback to AWS ECS-optimized AMI
@@ -92,7 +96,9 @@ resource "aws_launch_template" "ecs_instances" {
   }
 }
 
-# 4. Auto Scaling Group - MINIMAL configuration
+# ========================================
+# Auto Scaling Group configuration
+# ========================================
 resource "aws_autoscaling_group" "ecs_asg" {
   name                = "clixx-ecs-asg"
   vpc_zone_identifier = aws_subnet.private_app[*].id
@@ -132,7 +138,9 @@ resource "aws_autoscaling_group" "ecs_asg" {
   ]
 }
 
-# 5. Capacity Provider
+# ========================================
+# Capacity Provider
+# ========================================
 resource "aws_ecs_capacity_provider" "asg_provider" {
   name = "clixx-asg-provider"
 
