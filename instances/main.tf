@@ -238,7 +238,7 @@ resource "aws_db_snapshot_copy" "clixx_snapshot_copy" {
 
 # RDS Instance - restored from copied snapshot
 resource "aws_db_instance" "clixx_db" {
-  identifier             = "wordpressdbclixxjenkins"  # CHANGED: Must match your wp-config.php
+  identifier             = "wordpressdbclixxjenkins"
   instance_class         = var.db_instance_class
   snapshot_identifier    = aws_db_snapshot_copy.clixx_snapshot_copy.id
   vpc_security_group_ids = [aws_security_group.rds_sg.id]
