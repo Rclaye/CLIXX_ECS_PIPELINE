@@ -96,6 +96,105 @@ AMI ID: ${env.AMI_ID}"""
             }
         }
 
+        stage('✅ Validate Terraform') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
+            steps {
+                slackSend(
+                    channel: '#stackjenkins',
+                    color: '#3498DB',
+                    message: """TERRAFORM VALIDATION
+Status: Started
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                )
+                echo "✅ VALIDATING TERRAFORM CODE - User: ${env.RUNNER}"
+                sh """
+                    cd ${TERRAFORM_DIR}
+                    echo "Checking Terraform formatting..."
+                    terraform fmt -check -recursive
+                    
+                    echo "Initializing for validation..."
+                    terraform init -backend=false
+                    
+                    echo "Validating Terraform configuration..."
+                    terraform validate
+                """
+            }
+            post {
+                success {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#2ECC71',
+                        message: """✅ TERRAFORM VALIDATION PASSED
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                    )
+                    echo "✅ Terraform validation passed"
+                }
+                failure {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#C0392B',
+                        message: """❌ TERRAFORM VALIDATION FAILED
+Please check formatting and syntax.
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                    )
+                }
+            }
+        }
+
+        stage('🔒 Security Scan') {
+            when {
+                expression { env.DEPLOY == 'Apply' }
+            }
+            steps {
+                slackSend(
+                    channel: '#stackjenkins',
+                    color: '#9B59B6',
+                    message: """SECURITY SCAN (CHECKOV)
+Status: Started
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                )
+                echo "🔒 RUNNING SECURITY SCAN - User: ${env.RUNNER}"
+                sh """
+                    pip install --user checkov --quiet || pip install checkov --quiet
+                    
+                    echo "Running Checkov security scan..."
+                    checkov -d ${TERRAFORM_DIR} \
+                        --framework terraform \
+                        --output cli \
+                        --soft-fail \
+                        --compact
+                """
+            }
+            post {
+                success {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#2ECC71',
+                        message: """✅ SECURITY SCAN COMPLETED
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                    )
+                    echo "✅ Security scan completed"
+                }
+                failure {
+                    slackSend(
+                        channel: '#stackjenkins',
+                        color: '#F39C12',
+                        message: """⚠️ SECURITY SCAN ISSUES FOUND
+Review the scan results.
+User: ${env.RUNNER}
+Job: ${env.JOB_NAME} [${env.BUILD_NUMBER}]"""
+                    )
+                }
+            }
+        }
+
         stage('🔧 Prepare Infrastructure') {
             steps {
                 slackSend(
