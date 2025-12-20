@@ -91,15 +91,15 @@ resource "aws_ecs_task_definition" "clixx_task_definition" {
   family                   = "application-task-definition"
   network_mode             = "bridge"
   requires_compatibilities = ["EC2"]
-  cpu                      = "512"     # WordPress + Apache needs more CPU
-  memory                   = "1024"    # WordPress + Apache needs more memory
+  cpu                      = "512"
+  memory                   = "1024"
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
   task_role_arn            = aws_iam_role.ecs_task_role.arn
   
   container_definitions = jsonencode([
     {
       name      = "clixx-container"
-      image     = "${data.aws_ecr_repository.clixx_repo.repository_url}:latest"  # ✅ This is CORRECT - Jenkins tagged it as 'latest' too
+      image     = "${data.aws_ecr_repository.clixx_repo.repository_url}:latest"
       essential = true
       
       # Resource reservations for container

@@ -35,7 +35,7 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
   role = aws_iam_role.ecs_instance_role.name
 }
 
-# Get latest ECS-optimized AMI
+# Source latest ECS-optimized AMI
 data "aws_ami" "ecs_optimized" {
   most_recent = true
   owners      = ["amazon"]
@@ -63,7 +63,7 @@ resource "aws_launch_template" "ecs_instances" {
 
   vpc_security_group_ids = [aws_security_group.ec2_sg.id]
 
-  # Database URL updates are handled by the container entrypoint
+  # Clixx-ecs cluster configuration via user data
   user_data = base64encode(<<-EOF
     #!/bin/bash
     exec > >(tee /var/log/user-data.log|logger -t user-data -s 2>/dev/console) 2>&1
