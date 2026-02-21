@@ -1,4 +1,5 @@
 # Bastion Host Configuration
+
 # IAM Role and Policy for Bastion Host with SSM Access
 resource "aws_iam_role" "bastion_role" {
   name = "clixx-bastion-role"
