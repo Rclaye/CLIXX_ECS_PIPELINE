@@ -28,7 +28,6 @@ resource "aws_iam_instance_profile" "bastion_profile" {
 
 # Bastion Host Instance
 resource "aws_instance" "bastion" {
-  # AMI selection pattern
   ami           = var.bastion_ami_id != "" ? var.bastion_ami_id : var.ec2_ami
   instance_type = var.bastion_instance_type
   subnet_id     = aws_subnet.public[0].id
