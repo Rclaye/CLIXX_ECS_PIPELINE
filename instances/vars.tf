@@ -345,3 +345,8 @@ variable "target_role_name" {
   type        = string
   default     = "Engineer"
 }
+variable "owner" {
+  description = "Owner tag value (team or alias, not a personal email)"
+  type        = string
+  default     = "devops"
+}

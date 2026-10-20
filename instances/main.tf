@@ -2,7 +2,7 @@
 # Main.tf file for deploying security groups, RDS instances, and other resources.
 locals {
   custom_tags = {
-    owner       = "richard.claye@gmail.com"
+    owner       = var.owner
     Stackteam   = "StackCloud13"
     CreatedBy   = "Terraform"
   }

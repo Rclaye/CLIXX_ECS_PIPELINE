@@ -1,0 +1,16 @@
+
+# added by secret-cleanup
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform/
+.terraform.lock.hcl
+*.pem
+*.key
+.env
+tfplan
+tfplan.*
+.DS_Store
+.scannerwork/
+*.log
